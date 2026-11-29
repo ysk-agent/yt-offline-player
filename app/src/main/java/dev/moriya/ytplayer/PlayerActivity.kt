@@ -48,10 +48,9 @@ import dev.moriya.ytplayer.ui.nextRate
  * library activity is underneath in the task, the library is
  * what shows behind the PiP window (with a single activity the
  * whole task backgrounded and the launcher showed instead —
- * Yosuke's bug report, 2026-11-30). Expanding a PiP that was
- * entered via back finishes this activity, landing on the
- * library; a PiP entered via Home or the PiP button expands
- * back to the full player, as usual.
+ * Yosuke's bug report, 2026-11-30). Expanding the PiP brings
+ * this activity back to the full player (the final form
+ * confirmed with Yosuke via the UX track, 2026-11-30).
  */
 class PlayerActivity : ComponentActivity() {
 
@@ -74,10 +73,6 @@ class PlayerActivity : ComponentActivity() {
     private var videoWidth = 0
     private var videoHeight = 0
     private var videoRect = Rect()
-
-    // Set when PiP was entered via back: expanding it should
-    // land on the library, not the full player.
-    private var returnToLibraryOnExpand = false
 
     /** Handles the PiP window's action buttons. */
     private val pipReceiver = object : BroadcastReceiver() {
@@ -204,11 +199,7 @@ class PlayerActivity : ComponentActivity() {
     private fun backToLibrary() {
         val p = controller
         if (p?.currentMediaItem != null && !audioOnly) {
-            returnToLibraryOnExpand = true
-            if (!enterPipNow()) {
-                returnToLibraryOnExpand = false
-                finish()
-            }
+            if (!enterPipNow()) finish()
         } else {
             finish()
         }
@@ -323,12 +314,6 @@ class PlayerActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         inPip = isInPictureInPictureMode
-        if (!isInPictureInPictureMode && returnToLibraryOnExpand) {
-            // The PiP entered via back was expanded (or closed):
-            // land on the library underneath.
-            returnToLibraryOnExpand = false
-            finish()
-        }
     }
 
     companion object {
