@@ -77,6 +77,7 @@ import androidx.media3.ui.PlayerView
 import dev.moriya.ytplayer.data.LibraryRepository
 import dev.moriya.ytplayer.data.VideoEntity
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Rate steps cycled by the speed button and the PiP speed action. */
 val RATE_STEPS = listOf(1.0f, 1.5f, 1.8f, 2.0f)
@@ -1032,6 +1033,7 @@ private fun GestureOverlay(
     onBoostChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     Box(
         modifier.pointerInput(Unit) {
             detectTapGestures(
@@ -1044,7 +1046,7 @@ private fun GestureOverlay(
                     }
                 },
                 onPress = {
-                    val job = launch {
+                    val job = scope.launch {
                         delay(350)
                         onBoostChange(true)
                     }
