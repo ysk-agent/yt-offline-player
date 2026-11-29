@@ -2,10 +2,22 @@ package dev.moriya.ytplayer
 
 import android.Manifest
 import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.Typeface
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
+import android.app.PendingIntent
 import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -41,11 +53,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import dev.moriya.ytplayer.data.VideoEntity
 import dev.moriya.ytplayer.player.PlayerConnection
 import dev.moriya.ytplayer.ui.AppColors
 import dev.moriya.ytplayer.ui.LibraryScreen
+import dev.moriya.ytplayer.ui.formatRate
+import dev.moriya.ytplayer.ui.nextRate
 import dev.moriya.ytplayer.ui.LibraryViewModel
 import dev.moriya.ytplayer.ui.PlayerScreen
 
@@ -61,11 +76,39 @@ class MainActivity : ComponentActivity() {
     private var playerScreenOpen = false
     private var videoWidth = 0
     private var videoHeight = 0
+    private var videoRect = Rect()
+
+    /** Handles the PiP window's action buttons. */
+    private val pipReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val p = controller ?: return
+            when (intent.action) {
+                ACTION_PIP_TOGGLE -> if (p.isPlaying) p.pause() else p.play()
+                ACTION_PIP_SPEED -> p.setPlaybackSpeed(nextRate(p.playbackParameters.speed))
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         connection = PlayerConnection(this)
-        connection.connect { controller = it }
+        connection.connect { c ->
+            controller = c
+            c.addListener(object : Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) = updatePipParams()
+                override fun onPlaybackParametersChanged(params: PlaybackParameters) =
+                    updatePipParams()
+            })
+        }
+        ContextCompat.registerReceiver(
+            this,
+            pipReceiver,
+            IntentFilter().apply {
+                addAction(ACTION_PIP_TOGGLE)
+                addAction(ACTION_PIP_SPEED)
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContent {
             MaterialTheme(colorScheme = AppColors) {
@@ -81,6 +124,11 @@ class MainActivity : ComponentActivity() {
                             playerScreenOpen = open
                             videoWidth = w
                             videoHeight = h
+                            updatePipParams()
+                        },
+                        onSourceRectChanged = { rect ->
+                            videoRect = rect
+                            updatePipParams()
                         },
                     )
                 }
@@ -89,23 +137,98 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(pipReceiver) }
         if (isFinishing) connection.disconnect()
         super.onDestroy()
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        // On Android 12+ the params' autoEnterEnabled handles this.
+        if (Build.VERSION.SDK_INT >= 31) return
         val p = controller
-        if (playerScreenOpen && p != null && p.isPlaying && videoWidth > 0 && videoHeight > 0) {
-            val ratio = Rational(
-                videoWidth.coerceIn(1, 2390), videoHeight.coerceIn(1, 1000)
-            )
-            runCatching {
-                enterPictureInPictureMode(
-                    PictureInPictureParams.Builder().setAspectRatio(ratio).build()
-                )
-            }
+        if (playerScreenOpen && p != null && p.isPlaying) {
+            runCatching { enterPictureInPictureMode(buildPipParams()) }
         }
+    }
+
+    private fun pipPendingIntent(action: String, requestCode: Int): android.app.PendingIntent =
+        android.app.PendingIntent.getBroadcast(
+            this,
+            requestCode,
+            Intent(action).setPackage(packageName),
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or
+                android.app.PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    /** PiP params: aspect ratio, source rect, auto-enter, and the two
+     *  actions (play/pause, and the speed button whose icon is the
+     *  current rate drawn as text — the yt-client design). */
+    private fun buildPipParams(): PictureInPictureParams {
+        val builder = PictureInPictureParams.Builder()
+        if (videoWidth > 0 && videoHeight > 0) {
+            builder.setAspectRatio(
+                Rational(videoWidth.coerceIn(1, 2390), videoHeight.coerceIn(1, 1000))
+            )
+        }
+        if (videoRect.width() > 0 && videoRect.height() > 0) {
+            builder.setSourceRectHint(videoRect)
+        }
+        val p = controller
+        if (Build.VERSION.SDK_INT >= 31) {
+            builder.setAutoEnterEnabled(playerScreenOpen && p != null && p.isPlaying)
+        }
+        if (p != null) {
+            val playing = p.isPlaying
+            val toggle = RemoteAction(
+                Icon.createWithResource(
+                    this,
+                    if (playing) android.R.drawable.ic_media_pause
+                    else android.R.drawable.ic_media_play,
+                ),
+                if (playing) "一時停止" else "再生",
+                if (playing) "一時停止" else "再生",
+                pipPendingIntent(ACTION_PIP_TOGGLE, 1),
+            )
+            val speed = p.playbackParameters.speed
+            val speedAction = RemoteAction(
+                Icon.createWithBitmap(rateIconBitmap(speed)),
+                "速度 ${formatRate(speed)}x",
+                "速度 ${formatRate(speed)}x",
+                pipPendingIntent(ACTION_PIP_SPEED, 2),
+            )
+            builder.setActions(listOf(toggle, speedAction))
+        }
+        return builder.build()
+    }
+
+    private fun updatePipParams() {
+        if (!playerScreenOpen) return
+        runCatching { setPictureInPictureParams(buildPipParams()) }
+    }
+
+    /** The rate drawn as text on a transparent bitmap (PiP action icon). */
+    private fun rateIconBitmap(rate: Float): Bitmap {
+        val size = 144
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val label = "${formatRate(rate)}x"
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+            textSize = size * 0.44f
+            val w = measureText(label)
+            if (w > size * 0.94f) textSize *= (size * 0.94f) / w
+        }
+        val y = size / 2f - (paint.descent() + paint.ascent()) / 2f
+        canvas.drawText(label, size / 2f, y, paint)
+        return bmp
+    }
+
+    private companion object {
+        const val ACTION_PIP_TOGGLE = "dev.moriya.ytplayer.action.PIP_TOGGLE"
+        const val ACTION_PIP_SPEED = "dev.moriya.ytplayer.action.PIP_SPEED"
     }
 
     override fun onPictureInPictureModeChanged(
@@ -123,6 +246,7 @@ private fun AppRoot(
     player: Player?,
     inPip: Boolean,
     onPipContextChanged: (Boolean, Int, Int) -> Unit,
+    onSourceRectChanged: (Rect) -> Unit,
 ) {
     val context = LocalContext.current
     val permission = if (Build.VERSION.SDK_INT >= 33) {
@@ -157,7 +281,10 @@ private fun AppRoot(
 
     val videos by viewModel.videos.collectAsState()
     val channels by viewModel.channels.collectAsState()
+    val queue by viewModel.queue.collectAsState()
+    val channel by viewModel.selectedChannel.collectAsState()
     var selected by remember { mutableStateOf<VideoEntity?>(null) }
+    var directionDown by remember { mutableStateOf(true) }
 
     // The system back button must return to the library, not finish the
     // activity (playback keeps running in the service either way).
@@ -167,7 +294,10 @@ private fun AppRoot(
     if (current == null) {
         Column(Modifier.safeDrawingPadding()) {
             LibraryScreen(
-                videos, channels,
+                videos = queue,
+                channels = channels,
+                selectedChannel = channel,
+                onChannelChange = { viewModel.setChannel(it) },
                 onVideoClick = { selected = it },
                 modifier = Modifier.weight(1f),
             )
@@ -180,11 +310,15 @@ private fun AppRoot(
     } else {
         PlayerScreen(
             video = current,
+            queue = queue,
+            directionDown = directionDown,
+            onDirectionChange = { directionDown = it },
             player = player,
             inPip = inPip,
             onBack = { selected = null },
             onSavePosition = { id, pos -> viewModel.savePosition(id, pos) },
             onPipContextChanged = onPipContextChanged,
+            onSourceRectChanged = onSourceRectChanged,
         )
     }
 }

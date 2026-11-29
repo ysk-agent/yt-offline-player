@@ -50,11 +50,13 @@ import dev.moriya.ytplayer.data.VideoEntity
 fun LibraryScreen(
     videos: List<VideoEntity>,
     channels: List<String>,
+    selectedChannel: String?,
+    onChannelChange: (String?) -> Unit,
     onVideoClick: (VideoEntity) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var channel by remember { mutableStateOf<String?>(null) }
-    val shown = if (channel == null) videos else videos.filter { it.channel == channel }
+    val channel = selectedChannel
+    val shown = videos
 
     Column(modifier.fillMaxSize()) {
         Text(
@@ -78,14 +80,14 @@ fun LibraryScreen(
             item {
                 FilterChip(
                     selected = channel == null,
-                    onClick = { channel = null },
+                    onClick = { onChannelChange(null) },
                     label = { Text("すべて") },
                 )
             }
             items(channels) { ch ->
                 FilterChip(
                     selected = channel == ch,
-                    onClick = { channel = ch },
+                    onClick = { onChannelChange(ch) },
                     label = { Text(ch, maxLines = 1) },
                 )
             }
