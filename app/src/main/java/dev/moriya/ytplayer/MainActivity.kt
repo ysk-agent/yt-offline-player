@@ -1,30 +1,14 @@
 package dev.moriya.ytplayer
 
 import android.Manifest
-import android.app.PictureInPictureParams
-import android.app.RemoteAction
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.content.res.Configuration
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Rect
-import android.graphics.Typeface
-import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
-import android.app.PendingIntent
-import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -53,73 +37,32 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
-import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import dev.moriya.ytplayer.data.VideoEntity
 import dev.moriya.ytplayer.player.PlayerConnection
 import dev.moriya.ytplayer.ui.AppColors
 import dev.moriya.ytplayer.ui.LibraryScreen
-import dev.moriya.ytplayer.ui.formatRate
-import dev.moriya.ytplayer.ui.nextRate
 import dev.moriya.ytplayer.ui.LibraryViewModel
-import dev.moriya.ytplayer.ui.PlayerScreen
 
+/**
+ * The library activity. The player lives in [PlayerActivity],
+ * stacked on top of this one in the same task: that is what lets
+ * back-from-player enter PiP with the library visible behind the
+ * PiP window instead of the launcher (Yosuke's bug report,
+ * 2026-11-30 — with a single activity, entering PiP backgrounds
+ * the whole task and the home screen shows behind the PiP).
+ */
 class MainActivity : ComponentActivity() {
 
     private val viewModel: LibraryViewModel by viewModels()
     private lateinit var connection: PlayerConnection
 
     private var controller by mutableStateOf<Player?>(null)
-    private var inPip by mutableStateOf(false)
-    private var audioOnly by mutableStateOf(false)
-
-    // PiP context reported by PlayerScreen (main thread only).
-    private var playerScreenOpen = false
-    private var videoWidth = 0
-    private var videoHeight = 0
-    private var videoRect = Rect()
-
-    /** Handles the PiP window's action buttons. */
-    private val pipReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            val p = controller ?: return
-            when (intent.action) {
-                ACTION_PIP_TOGGLE -> if (p.isPlaying) p.pause() else p.play()
-                ACTION_PIP_SPEED -> p.setPlaybackSpeed(nextRate(p.playbackParameters.speed))
-                ACTION_PIP_MINIMIZE -> {
-                    // Minimize = audio-only mode: the video track is
-                    // disabled (PlayerScreen applies it) and the task
-                    // goes to the background, closing the PiP window
-                    // while the audio keeps playing.
-                    audioOnly = true
-                    updatePipParams()
-                    moveTaskToBack(true)
-                }
-            }
-        }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         connection = PlayerConnection(this)
-        connection.connect { c ->
-            controller = c
-            c.addListener(object : Player.Listener {
-                override fun onIsPlayingChanged(isPlaying: Boolean) = updatePipParams()
-                override fun onPlaybackParametersChanged(params: PlaybackParameters) =
-                    updatePipParams()
-            })
-        }
-        ContextCompat.registerReceiver(
-            this,
-            pipReceiver,
-            IntentFilter().apply {
-                addAction(ACTION_PIP_TOGGLE)
-                addAction(ACTION_PIP_SPEED)
-                addAction(ACTION_PIP_MINIMIZE)
-            },
-            ContextCompat.RECEIVER_NOT_EXPORTED,
-        )
+        connection.connect { c -> controller = c }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContent {
             MaterialTheme(colorScheme = AppColors) {
@@ -127,26 +70,9 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
                 ) {
-                    AppRoot(
+                    LibraryRoot(
                         viewModel = viewModel,
                         player = controller,
-                        inPip = inPip,
-                        onPipContextChanged = { open, w, h ->
-                            playerScreenOpen = open
-                            videoWidth = w
-                            videoHeight = h
-                            updatePipParams()
-                        },
-                        onSourceRectChanged = { rect ->
-                            videoRect = rect
-                            updatePipParams()
-                        },
-                        audioOnly = audioOnly,
-                        onAudioOnlyChange = { value ->
-                            audioOnly = value
-                            updatePipParams()
-                        },
-                        onEnterPip = { enterPipNow() },
                     )
                 }
             }
@@ -154,147 +80,15 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        runCatching { unregisterReceiver(pipReceiver) }
         if (isFinishing) connection.disconnect()
         super.onDestroy()
-    }
-
-    override fun onUserLeaveHint() {
-        super.onUserLeaveHint()
-        // On Android 12+ the params' autoEnterEnabled handles this.
-        if (Build.VERSION.SDK_INT >= 31) return
-        val p = controller
-        if (playerScreenOpen && p != null && p.currentMediaItem != null && !audioOnly) {
-            runCatching { enterPictureInPictureMode(buildPipParams()) }
-        }
-    }
-
-    /** Enter PiP right away (the player's PiP button, back-to-library). */
-    private fun enterPipNow() {
-        val p = controller ?: return
-        if (p.currentMediaItem == null || audioOnly) return
-        runCatching { enterPictureInPictureMode(buildPipParams()) }
-    }
-
-    private fun pipPendingIntent(action: String, requestCode: Int): android.app.PendingIntent =
-        android.app.PendingIntent.getBroadcast(
-            this,
-            requestCode,
-            Intent(action).setPackage(packageName),
-            android.app.PendingIntent.FLAG_UPDATE_CURRENT or
-                android.app.PendingIntent.FLAG_IMMUTABLE,
-        )
-
-    /** PiP params: aspect ratio, source rect, auto-enter, and the two
-     *  actions (play/pause, and the speed button whose icon is the
-     *  current rate drawn as text — the yt-client design). */
-    private fun buildPipParams(): PictureInPictureParams {
-        val builder = PictureInPictureParams.Builder()
-        if (videoWidth > 0 && videoHeight > 0) {
-            builder.setAspectRatio(
-                Rational(videoWidth.coerceIn(1, 2390), videoHeight.coerceIn(1, 1000))
-            )
-        }
-        if (videoRect.width() > 0 && videoRect.height() > 0) {
-            builder.setSourceRectHint(videoRect)
-        }
-        val p = controller
-        if (Build.VERSION.SDK_INT >= 31) {
-            builder.setAutoEnterEnabled(
-                playerScreenOpen && p != null && p.currentMediaItem != null && !audioOnly
-            )
-        }
-        if (p != null) {
-            val playing = p.isPlaying
-            val toggle = RemoteAction(
-                Icon.createWithResource(
-                    this,
-                    if (playing) android.R.drawable.ic_media_pause
-                    else android.R.drawable.ic_media_play,
-                ),
-                if (playing) "一時停止" else "再生",
-                if (playing) "一時停止" else "再生",
-                pipPendingIntent(ACTION_PIP_TOGGLE, 1),
-            )
-            val speed = p.playbackParameters.speed
-            val speedAction = RemoteAction(
-                Icon.createWithBitmap(rateIconBitmap(speed)),
-                "速度 ${formatRate(speed)}x",
-                "速度 ${formatRate(speed)}x",
-                pipPendingIntent(ACTION_PIP_SPEED, 2),
-            )
-            val minimize = RemoteAction(
-                Icon.createWithBitmap(minimizeIconBitmap()),
-                "音声のみ",
-                "音声のみ",
-                pipPendingIntent(ACTION_PIP_MINIMIZE, 3),
-            )
-            builder.setActions(listOf(toggle, speedAction, minimize))
-        }
-        return builder.build()
-    }
-
-    /** A bold underscore glyph (the minimize action's icon). */
-    private fun minimizeIconBitmap(): Bitmap {
-        val size = 144
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.WHITE
-        }
-        canvas.drawRect(size * 0.22f, size * 0.62f, size * 0.78f, size * 0.72f, paint)
-        return bmp
-    }
-
-    private fun updatePipParams() {
-        if (!playerScreenOpen) return
-        runCatching { setPictureInPictureParams(buildPipParams()) }
-    }
-
-    /** The rate drawn as text on a transparent bitmap (PiP action icon). */
-    private fun rateIconBitmap(rate: Float): Bitmap {
-        val size = 144
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val label = "${formatRate(rate)}x"
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.WHITE
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.DEFAULT_BOLD
-            textSize = size * 0.44f
-            val w = measureText(label)
-            if (w > size * 0.94f) textSize *= (size * 0.94f) / w
-        }
-        val y = size / 2f - (paint.descent() + paint.ascent()) / 2f
-        canvas.drawText(label, size / 2f, y, paint)
-        return bmp
-    }
-
-    private companion object {
-        const val ACTION_PIP_TOGGLE = "dev.moriya.ytplayer.action.PIP_TOGGLE"
-        const val ACTION_PIP_SPEED = "dev.moriya.ytplayer.action.PIP_SPEED"
-        const val ACTION_PIP_MINIMIZE = "dev.moriya.ytplayer.action.PIP_MINIMIZE"
-    }
-
-    override fun onPictureInPictureModeChanged(
-        isInPictureInPictureMode: Boolean,
-        newConfig: Configuration,
-    ) {
-        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        inPip = isInPictureInPictureMode
     }
 }
 
 @Composable
-private fun AppRoot(
+private fun LibraryRoot(
     viewModel: LibraryViewModel,
     player: Player?,
-    inPip: Boolean,
-    onPipContextChanged: (Boolean, Int, Int) -> Unit,
-    onSourceRectChanged: (Rect) -> Unit,
-    audioOnly: Boolean,
-    onAudioOnlyChange: (Boolean) -> Unit,
-    onEnterPip: () -> Unit,
 ) {
     val context = LocalContext.current
     val permission = if (Build.VERSION.SDK_INT >= 33) {
@@ -332,90 +126,57 @@ private fun AppRoot(
     val queue by viewModel.queue.collectAsState()
     val channel by viewModel.selectedChannel.collectAsState()
     val likedIds by viewModel.likedMediaIds.collectAsState()
-    val signalEvents by viewModel.signalEvents.collectAsState()
     val query by viewModel.query.collectAsState()
     val selectedTag by viewModel.selectedTag.collectAsState()
     val allTags by viewModel.allTags.collectAsState()
-    var selected by remember { mutableStateOf<VideoEntity?>(null) }
-    var pipVideo by remember { mutableStateOf<VideoEntity?>(null) }
     var directionDown by remember { mutableStateOf(true) }
 
-    // Back from the player returns to the library AND pops the video
-    // into PiP: the activity shrinks to the PiP surface (rendered from
-    // pipVideo while inPip), and expanding it lands on the library.
-    fun backToLibrary() {
-        val cur = selected ?: return
-        pipVideo = cur
-        onEnterPip()
-        selected = null
+    // The player reports its direction toggle back on finish, so
+    // the next open starts from the last-used direction (the
+    // single-activity version kept it in one shared state).
+    val playerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        result.data
+            ?.getBooleanExtra(PlayerActivity.EXTRA_DIRECTION_DOWN, true)
+            ?.let { directionDown = it }
     }
 
-    // The system back button must return to the library, not finish the
-    // activity (playback keeps running in the service either way).
-    BackHandler(enabled = selected != null) { backToLibrary() }
+    // Open the player activity on top of the library, handing it
+    // the visible (filtered) list as its queue.
+    fun openPlayer(entity: VideoEntity) {
+        playerLauncher.launch(
+            PlayerActivity.intent(
+                context = context,
+                startId = entity.mediaId,
+                queueIds = queue.map { it.mediaId },
+                directionDown = directionDown,
+            )
+        )
+    }
 
-    val current = selected ?: if (inPip) pipVideo else null
-    if (current == null) {
-        Column(Modifier.safeDrawingPadding()) {
-            LibraryScreen(
-                videos = queue,
-                channels = channels,
-                selectedChannel = channel,
-                onChannelChange = { viewModel.setChannel(it) },
-                onVideoClick = { entity ->
-                    pipVideo = null
-                    selected = entity
-                },
-                modifier = Modifier.weight(1f),
-                likedIds = likedIds,
-                tags = allTags,
-                selectedTag = selectedTag,
-                onTagChange = { viewModel.setTag(it) },
-                query = query,
-                onQueryChange = { viewModel.setQuery(it) },
-                onPlayRandom = {
-                    queue.randomOrNull()?.let { entity ->
-                        pipVideo = null
-                        selected = entity
-                    }
-                },
-            )
-            NowPlayingBar(
-                player = player,
-                videos = videos,
-                onOpen = { entity -> selected = entity },
-            )
-        }
-    } else {
-        PlayerScreen(
-            video = current,
-            queue = queue,
-            directionDown = directionDown,
-            onDirectionChange = { directionDown = it },
-            audioOnly = audioOnly,
-            onAudioOnlyChange = onAudioOnlyChange,
-            onEnterPip = onEnterPip,
-            liked = current.mediaId in likedIds,
-            likedCount = likedIds.size,
-            onSetLiked = { value, pos, frac ->
-                viewModel.setLiked(current, pos, frac, value)
+    Column(Modifier.safeDrawingPadding()) {
+        LibraryScreen(
+            videos = queue,
+            channels = channels,
+            selectedChannel = channel,
+            onChannelChange = { viewModel.setChannel(it) },
+            onVideoClick = { entity -> openPlayer(entity) },
+            modifier = Modifier.weight(1f),
+            likedIds = likedIds,
+            tags = allTags,
+            selectedTag = selectedTag,
+            onTagChange = { viewModel.setTag(it) },
+            query = query,
+            onQueryChange = { viewModel.setQuery(it) },
+            onPlayRandom = {
+                queue.randomOrNull()?.let { entity -> openPlayer(entity) }
             },
-            events = signalEvents,
-            onEnsureCandidates = { entity -> viewModel.ensureCandidates(entity) },
-            onSelectTag = { entity, tag, rank, presentedId ->
-                viewModel.selectTag(entity, tag, rank, presentedId)
-            },
-            onAddFreeTag = { entity, tag -> viewModel.addFreeTag(entity, tag) },
-            onRemoveAutoTag = { entity, tag -> viewModel.removeAutoTag(entity, tag) },
-            onRemoveManualTag = { entity, tag ->
-                viewModel.removeManualTag(entity, tag)
-            },
+        )
+        NowPlayingBar(
             player = player,
-            inPip = inPip,
-            onBack = { backToLibrary() },
-            onSavePosition = { id, pos -> viewModel.savePosition(id, pos) },
-            onPipContextChanged = onPipContextChanged,
-            onSourceRectChanged = onSourceRectChanged,
+            videos = videos,
+            onOpen = { entity -> openPlayer(entity) },
         )
     }
 }

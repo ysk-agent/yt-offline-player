@@ -1,0 +1,415 @@
+package dev.moriya.ytplayer
+
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.Typeface
+import android.graphics.drawable.Icon
+import android.os.Build
+import android.os.Bundle
+import android.util.Rational
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import dev.moriya.ytplayer.player.PlayerConnection
+import dev.moriya.ytplayer.ui.AppColors
+import dev.moriya.ytplayer.ui.LibraryViewModel
+import dev.moriya.ytplayer.ui.PlayerScreen
+import dev.moriya.ytplayer.ui.formatRate
+import dev.moriya.ytplayer.ui.nextRate
+
+/**
+ * The player activity, stacked over [MainActivity] (the library)
+ * in the same task. Back from here enters PiP: because the
+ * library activity is underneath in the task, the library is
+ * what shows behind the PiP window (with a single activity the
+ * whole task backgrounded and the launcher showed instead —
+ * Yosuke's bug report, 2026-11-30). Expanding a PiP that was
+ * entered via back finishes this activity, landing on the
+ * library; a PiP entered via Home or the PiP button expands
+ * back to the full player, as usual.
+ */
+class PlayerActivity : ComponentActivity() {
+
+    private val viewModel: LibraryViewModel by viewModels()
+    private lateinit var connection: PlayerConnection
+
+    private var controller by mutableStateOf<Player?>(null)
+    private var inPip by mutableStateOf(false)
+    private var audioOnly by mutableStateOf(false)
+
+    // What to play, from the launching intent (refreshable via
+    // onNewIntent when another video is tapped in the library
+    // while this activity sits in PiP).
+    private var startId by mutableLongStateOf(-1L)
+    private var queueIds by mutableStateOf(LongArray(0))
+    private var directionDown by mutableStateOf(true)
+
+    // PiP context reported by PlayerScreen (main thread only).
+    private var playerScreenOpen = false
+    private var videoWidth = 0
+    private var videoHeight = 0
+    private var videoRect = Rect()
+
+    // Set when PiP was entered via back: expanding it should
+    // land on the library, not the full player.
+    private var returnToLibraryOnExpand = false
+
+    /** Handles the PiP window's action buttons. */
+    private val pipReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val p = controller ?: return
+            when (intent.action) {
+                ACTION_PIP_TOGGLE -> if (p.isPlaying) p.pause() else p.play()
+                ACTION_PIP_SPEED -> p.setPlaybackSpeed(nextRate(p.playbackParameters.speed))
+                ACTION_PIP_MINIMIZE -> {
+                    // Minimize = audio-only mode: the video track is
+                    // disabled (PlayerScreen applies it) and the task
+                    // goes to the background, closing the PiP window
+                    // while the audio keeps playing.
+                    audioOnly = true
+                    updatePipParams()
+                    moveTaskToBack(true)
+                }
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        readIntent(intent)
+        connection = PlayerConnection(this)
+        connection.connect { c ->
+            controller = c
+            c.addListener(object : Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) = updatePipParams()
+                override fun onPlaybackParametersChanged(params: PlaybackParameters) =
+                    updatePipParams()
+            })
+        }
+        ContextCompat.registerReceiver(
+            this,
+            pipReceiver,
+            IntentFilter().apply {
+                addAction(ACTION_PIP_TOGGLE)
+                addAction(ACTION_PIP_SPEED)
+                addAction(ACTION_PIP_MINIMIZE)
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        setContent {
+            MaterialTheme(colorScheme = AppColors) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background,
+                ) {
+                    PlayerRoot(
+                        viewModel = viewModel,
+                        player = controller,
+                        inPip = inPip,
+                        startId = startId,
+                        queueIds = queueIds,
+                        directionDown = directionDown,
+                        onDirectionChange = { directionDown = it },
+                        audioOnly = audioOnly,
+                        onAudioOnlyChange = { value ->
+                            audioOnly = value
+                            updatePipParams()
+                        },
+                        onEnterPip = { enterPipNow() },
+                        onBack = { backToLibrary() },
+                        onPipContextChanged = { open, w, h ->
+                            playerScreenOpen = open
+                            videoWidth = w
+                            videoHeight = h
+                            updatePipParams()
+                        },
+                        onSourceRectChanged = { rect ->
+                            videoRect = rect
+                            updatePipParams()
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        readIntent(intent)
+    }
+
+    private fun readIntent(intent: Intent) {
+        startId = intent.getLongExtra(EXTRA_START_ID, -1L)
+        queueIds = intent.getLongArrayExtra(EXTRA_QUEUE_IDS) ?: LongArray(0)
+        directionDown = intent.getBooleanExtra(EXTRA_DIRECTION_DOWN, true)
+    }
+
+    override fun finish() {
+        // Report the direction toggle back to the library.
+        setResult(
+            RESULT_OK,
+            Intent().putExtra(EXTRA_DIRECTION_DOWN, directionDown),
+        )
+        super.finish()
+    }
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(pipReceiver) }
+        if (isFinishing) connection.disconnect()
+        super.onDestroy()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // On Android 12+ the params' autoEnterEnabled handles this.
+        if (Build.VERSION.SDK_INT >= 31) return
+        val p = controller
+        if (playerScreenOpen && p != null && p.currentMediaItem != null && !audioOnly) {
+            runCatching { enterPictureInPictureMode(buildPipParams()) }
+        }
+    }
+
+    /**
+     * Back from the player: enter PiP with the library behind
+     * it. If PiP is not available (audio-only, nothing loaded),
+     * just finish back to the library.
+     */
+    private fun backToLibrary() {
+        val p = controller
+        if (p?.currentMediaItem != null && !audioOnly) {
+            returnToLibraryOnExpand = true
+            if (!enterPipNow()) {
+                returnToLibraryOnExpand = false
+                finish()
+            }
+        } else {
+            finish()
+        }
+    }
+
+    /** Enter PiP right away (the player's PiP button, back-to-library). */
+    private fun enterPipNow(): Boolean {
+        val p = controller ?: return false
+        if (p.currentMediaItem == null || audioOnly) return false
+        return runCatching { enterPictureInPictureMode(buildPipParams()) }
+            .getOrDefault(false)
+    }
+
+    private fun pipPendingIntent(action: String, requestCode: Int): android.app.PendingIntent =
+        android.app.PendingIntent.getBroadcast(
+            this,
+            requestCode,
+            Intent(action).setPackage(packageName),
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or
+                android.app.PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    /** PiP params: aspect ratio, source rect, auto-enter, and the
+     *  actions (play/pause, the speed button whose icon is the
+     *  current rate drawn as text — the yt-client design — and
+     *  minimize to audio-only). */
+    private fun buildPipParams(): PictureInPictureParams {
+        val builder = PictureInPictureParams.Builder()
+        if (videoWidth > 0 && videoHeight > 0) {
+            builder.setAspectRatio(
+                Rational(videoWidth.coerceIn(1, 2390), videoHeight.coerceIn(1, 1000))
+            )
+        }
+        if (videoRect.width() > 0 && videoRect.height() > 0) {
+            builder.setSourceRectHint(videoRect)
+        }
+        val p = controller
+        if (Build.VERSION.SDK_INT >= 31) {
+            builder.setAutoEnterEnabled(
+                playerScreenOpen && p != null && p.currentMediaItem != null && !audioOnly
+            )
+        }
+        if (p != null) {
+            val playing = p.isPlaying
+            val toggle = RemoteAction(
+                Icon.createWithResource(
+                    this,
+                    if (playing) android.R.drawable.ic_media_pause
+                    else android.R.drawable.ic_media_play,
+                ),
+                if (playing) "一時停止" else "再生",
+                if (playing) "一時停止" else "再生",
+                pipPendingIntent(ACTION_PIP_TOGGLE, 1),
+            )
+            val speed = p.playbackParameters.speed
+            val speedAction = RemoteAction(
+                Icon.createWithBitmap(rateIconBitmap(speed)),
+                "速度 ${formatRate(speed)}x",
+                "速度 ${formatRate(speed)}x",
+                pipPendingIntent(ACTION_PIP_SPEED, 2),
+            )
+            val minimize = RemoteAction(
+                Icon.createWithBitmap(minimizeIconBitmap()),
+                "音声のみ",
+                "音声のみ",
+                pipPendingIntent(ACTION_PIP_MINIMIZE, 3),
+            )
+            builder.setActions(listOf(toggle, speedAction, minimize))
+        }
+        return builder.build()
+    }
+
+    /** A bold underscore glyph (the minimize action's icon). */
+    private fun minimizeIconBitmap(): Bitmap {
+        val size = 144
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+        }
+        canvas.drawRect(size * 0.22f, size * 0.62f, size * 0.78f, size * 0.72f, paint)
+        return bmp
+    }
+
+    private fun updatePipParams() {
+        if (!playerScreenOpen) return
+        runCatching { setPictureInPictureParams(buildPipParams()) }
+    }
+
+    /** The rate drawn as text on a transparent bitmap (PiP action icon). */
+    private fun rateIconBitmap(rate: Float): Bitmap {
+        val size = 144
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val label = "${formatRate(rate)}x"
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+            textSize = size * 0.44f
+            val w = measureText(label)
+            if (w > size * 0.94f) textSize *= (size * 0.94f) / w
+        }
+        val y = size / 2f - (paint.descent() + paint.ascent()) / 2f
+        canvas.drawText(label, size / 2f, y, paint)
+        return bmp
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPip = isInPictureInPictureMode
+        if (!isInPictureInPictureMode && returnToLibraryOnExpand) {
+            // The PiP entered via back was expanded (or closed):
+            // land on the library underneath.
+            returnToLibraryOnExpand = false
+            finish()
+        }
+    }
+
+    companion object {
+        const val EXTRA_START_ID = "dev.moriya.ytplayer.extra.START_ID"
+        const val EXTRA_QUEUE_IDS = "dev.moriya.ytplayer.extra.QUEUE_IDS"
+        const val EXTRA_DIRECTION_DOWN = "dev.moriya.ytplayer.extra.DIRECTION_DOWN"
+
+        private const val ACTION_PIP_TOGGLE = "dev.moriya.ytplayer.action.PIP_TOGGLE"
+        private const val ACTION_PIP_SPEED = "dev.moriya.ytplayer.action.PIP_SPEED"
+        private const val ACTION_PIP_MINIMIZE = "dev.moriya.ytplayer.action.PIP_MINIMIZE"
+
+        fun intent(
+            context: Context,
+            startId: Long,
+            queueIds: List<Long>,
+            directionDown: Boolean,
+        ): Intent = Intent(context, PlayerActivity::class.java).apply {
+            putExtra(EXTRA_START_ID, startId)
+            putExtra(EXTRA_QUEUE_IDS, queueIds.toLongArray())
+            putExtra(EXTRA_DIRECTION_DOWN, directionDown)
+        }
+    }
+}
+
+@Composable
+private fun PlayerRoot(
+    viewModel: LibraryViewModel,
+    player: Player?,
+    inPip: Boolean,
+    startId: Long,
+    queueIds: LongArray,
+    directionDown: Boolean,
+    onDirectionChange: (Boolean) -> Unit,
+    audioOnly: Boolean,
+    onAudioOnlyChange: (Boolean) -> Unit,
+    onEnterPip: () -> Unit,
+    onBack: () -> Unit,
+    onPipContextChanged: (Boolean, Int, Int) -> Unit,
+    onSourceRectChanged: (Rect) -> Unit,
+) {
+    // The system back button takes the same path as the player's
+    // back arrow: PiP over the library.
+    BackHandler { onBack() }
+
+    val videos by viewModel.videos.collectAsState()
+    val likedIds by viewModel.likedMediaIds.collectAsState()
+    val signalEvents by viewModel.signalEvents.collectAsState()
+
+    val queue = remember(videos, queueIds) {
+        queueIds.mapNotNull { id -> videos.firstOrNull { it.mediaId == id } }
+    }
+    val entry = queue.firstOrNull { it.mediaId == startId } ?: return
+
+    PlayerScreen(
+        video = entry,
+        queue = queue,
+        directionDown = directionDown,
+        onDirectionChange = onDirectionChange,
+        audioOnly = audioOnly,
+        onAudioOnlyChange = onAudioOnlyChange,
+        onEnterPip = onEnterPip,
+        liked = entry.mediaId in likedIds,
+        likedCount = likedIds.size,
+        onSetLiked = { value, pos, frac ->
+            viewModel.setLiked(entry, pos, frac, value)
+        },
+        events = signalEvents,
+        onEnsureCandidates = { entity -> viewModel.ensureCandidates(entity) },
+        onSelectTag = { entity, tag, rank, presentedId ->
+            viewModel.selectTag(entity, tag, rank, presentedId)
+        },
+        onAddFreeTag = { entity, tag -> viewModel.addFreeTag(entity, tag) },
+        onRemoveAutoTag = { entity, tag -> viewModel.removeAutoTag(entity, tag) },
+        onRemoveManualTag = { entity, tag ->
+            viewModel.removeManualTag(entity, tag)
+        },
+        player = player,
+        inPip = inPip,
+        onBack = onBack,
+        onSavePosition = { id, pos -> viewModel.savePosition(id, pos) },
+        onPipContextChanged = onPipContextChanged,
+        onSourceRectChanged = onSourceRectChanged,
+    )
+}
