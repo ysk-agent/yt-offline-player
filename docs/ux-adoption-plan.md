@@ -159,3 +159,21 @@ Each version follows the established cycle: implement, CI,
 APK signature/size verification, release, device check.
 Nothing here changes PiP, the event-log schema, or the
 v0.1.5 zone geometry.
+
+## Addendum (2026-11-30): direct instructions during the cycle
+
+- v0.1.10 — audio-only / PiP buttons moved into the left
+  thumb's arc (~20-30% in from the left edge; the very edge is
+  hard to operate). Direct instruction from Yosuke.
+- v0.1.11 — slide-to-seek on the video itself (direct
+  instruction), absorbing the thumbnail-preview candidate:
+  a horizontal drag seeks with a HUD (frame at the target,
+  target time, signed delta) and commits on release; the
+  same frame HUD serves seek-bar scrubbing. Gesture split:
+  movement claims the gesture (horizontal = slide, vertical
+  = dead), a stationary ~350 ms press boosts, taps and double
+  taps unchanged. Sensitivity: full width = 25% of duration,
+  clamped to 30-300 s per full width. No vertical slide.
+- The v0.2.0 candidates proceed in the UX track's order
+  (shelf + mark watched + reset, queue sheet, per-channel
+  speed); Yosuke delegated the ordering on 2026-11-30.

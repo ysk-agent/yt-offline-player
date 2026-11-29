@@ -1,12 +1,17 @@
 package dev.moriya.ytplayer.ui
 
+import android.graphics.Bitmap
 import android.graphics.Rect
+import android.media.MediaMetadataRetriever
+import android.net.Uri
 import android.view.ViewGroup
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +32,7 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
@@ -50,6 +56,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -63,9 +70,12 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.C
@@ -76,7 +86,11 @@ import androidx.media3.common.VideoSize
 import androidx.media3.ui.PlayerView
 import dev.moriya.ytplayer.data.LibraryRepository
 import dev.moriya.ytplayer.data.VideoEntity
+import kotlin.math.abs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
 /** Rate steps cycled by the speed button and the PiP speed action. */
@@ -278,6 +292,49 @@ fun PlayerScreen(
             boostActive = false
             player.setPlaybackSpeed(boostBaseSpeed)
         }
+    }
+
+    // --- Slide-to-seek on the video itself (Yosuke, 2026-11-30) ---
+    // Sensitivity: a full-width drag covers 25% of the duration,
+    // clamped to 30-300 s per full width so neither short nor
+    // very long videos become extreme.
+    var slideTargetMs by remember { mutableStateOf<Long?>(null) }
+    var slideDeltaMs by remember { mutableLongStateOf(0L) }
+    var slideStartMs by remember { mutableLongStateOf(0L) }
+    var slideMsPerPx by remember { mutableFloatStateOf(0f) }
+
+    fun slideBegin(widthPx: Int) {
+        slideStartMs = player.currentPosition
+        val dur = player.duration
+        slideMsPerPx = if (dur > 0 && widthPx > 0) {
+            val fullWidthMs = (dur * 0.25).coerceIn(30_000.0, 300_000.0)
+            (fullWidthMs / widthPx).toFloat()
+        } else {
+            0f
+        }
+        slideTargetMs = slideStartMs
+        slideDeltaMs = 0L
+        touchChrome()
+    }
+
+    fun slideDrag(totalDxPx: Float) {
+        if (slideMsPerPx <= 0f) return
+        val dur = player.duration
+        val raw = (slideStartMs + totalDxPx * slideMsPerPx).toLong()
+        val target = if (dur > 0) raw.coerceIn(0, dur) else raw.coerceAtLeast(0)
+        slideTargetMs = target
+        slideDeltaMs = target - slideStartMs
+    }
+
+    fun slideEnd(commit: Boolean) {
+        if (commit) {
+            slideTargetMs?.let {
+                player.seekTo(it)
+                positionMs = it
+            }
+        }
+        slideTargetMs = null
+        slideDeltaMs = 0L
     }
 
     DisposableEffect(player) {
@@ -601,10 +658,25 @@ fun PlayerScreen(
                         onTap = { touchChrome() },
                         onDoubleTapSeek = { doubleTapSeek(it) },
                         onBoostChange = { setBoost(it) },
+                        onSlideBegin = { slideBegin(it) },
+                        onSlideDrag = { slideDrag(it) },
+                        onSlideEnd = { slideEnd(it) },
                         modifier = Modifier.fillMaxSize(),
                     )
                     SeekPill(pillDir, pillTotal)
                     BoostBanner(boostActive)
+                    val slideT = slideTargetMs
+                    if (slideT != null) {
+                        SeekHud(
+                            slideT, slideDeltaMs,
+                            LibraryRepository.contentUri(current.mediaId),
+                        )
+                    } else if (scrubbing) {
+                        SeekHud(
+                            scrubPos.toLong(), null,
+                            LibraryRepository.contentUri(current.mediaId),
+                        )
+                    }
                 }
                 androidx.compose.animation.AnimatedVisibility(
                     visible = chromeVisible,
@@ -836,10 +908,25 @@ fun PlayerScreen(
                             onTap = { },
                             onDoubleTapSeek = { doubleTapSeek(it) },
                             onBoostChange = { setBoost(it) },
+                            onSlideBegin = { slideBegin(it) },
+                            onSlideDrag = { slideDrag(it) },
+                            onSlideEnd = { slideEnd(it) },
                             modifier = Modifier.fillMaxSize(),
                         )
                         SeekPill(pillDir, pillTotal)
                         BoostBanner(boostActive)
+                        val slideT = slideTargetMs
+                        if (slideT != null) {
+                            SeekHud(
+                                slideT, slideDeltaMs,
+                                LibraryRepository.contentUri(current.mediaId),
+                            )
+                        } else if (scrubbing) {
+                            SeekHud(
+                                scrubPos.toLong(), null,
+                                LibraryRepository.contentUri(current.mediaId),
+                            )
+                        }
                     }
                 }
                 portraitControls()
@@ -1030,40 +1117,108 @@ private fun TagSheet(
 }
 
 /**
- * Pointer layer over the video: double-tap on the left/right third
- * seeks ∓/±10 s (accumulating, see SeekPill); a press held past
- * ~350 ms boosts playback until release; a plain tap reports via
- * onTap (landscape uses it to reveal the chrome).
+ * Pointer layer over the video. One unified gesture machine keeps
+ * the four gestures from misfiring into each other:
+ *
+ * - Movement past the touch slop claims the gesture: horizontal
+ *   dominance starts a slide-seek (any pending or active boost
+ *   is cancelled); vertical dominance kills the gesture (there
+ *   is deliberately no vertical slide).
+ * - A press that stays put for ~350 ms boosts playback until
+ *   release; if it starts moving after boosting, the boost ends
+ *   and the slide takes over.
+ * - A short stationary tap is a tap (onTap fires after the
+ *   double-tap window, ~300 ms); two taps inside the window are
+ *   a double tap: left/right third seeks ∓/±10 s (accumulating,
+ *   see SeekPill), middle third is a no-op.
  */
 @Composable
 private fun GestureOverlay(
     onTap: () -> Unit,
     onDoubleTapSeek: (Boolean) -> Unit,
     onBoostChange: (Boolean) -> Unit,
+    onSlideBegin: (widthPx: Int) -> Unit,
+    onSlideDrag: (totalDxPx: Float) -> Unit,
+    onSlideEnd: (commit: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
     Box(
         modifier.pointerInput(Unit) {
-            detectTapGestures(
-                onTap = { onTap() },
-                onDoubleTap = { offset ->
-                    val third = size.width / 3f
-                    when {
-                        offset.x < third -> onDoubleTapSeek(false)
-                        offset.x > third * 2 -> onDoubleTapSeek(true)
-                    }
-                },
-                onPress = {
-                    val job = scope.launch {
-                        delay(350)
+            var lastTapUptime = 0L
+            var pendingTap: Job? = null
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                var mode = 0 // 0 undecided, 1 slide-seek, 2 dead (vertical)
+                var boostFired = false
+                var released = false
+                var cancelled = false
+                var upUptime = 0L
+                val boostJob = launch {
+                    delay(350)
+                    if (mode == 0) {
+                        boostFired = true
                         onBoostChange(true)
                     }
-                    tryAwaitRelease()
-                    job.cancel()
-                    onBoostChange(false)
-                },
-            )
+                }
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id }
+                        ?: break
+                    if (change.isCanceled) {
+                        cancelled = true
+                        break
+                    }
+                    val dx = change.position.x - down.position.x
+                    val dy = change.position.y - down.position.y
+                    if (mode == 0 &&
+                        (abs(dx) > viewConfiguration.touchSlop ||
+                            abs(dy) > viewConfiguration.touchSlop)
+                    ) {
+                        mode = if (abs(dx) > abs(dy)) 1 else 2
+                        boostJob.cancel()
+                        if (mode == 1) {
+                            if (boostFired) {
+                                onBoostChange(false)
+                                boostFired = false
+                            }
+                            onSlideBegin(size.width)
+                        }
+                    }
+                    if (mode == 1) onSlideDrag(dx)
+                    if (!change.pressed) {
+                        released = true
+                        upUptime = change.uptimeMillis
+                        break
+                    }
+                }
+                boostJob.cancel()
+                if (boostFired) onBoostChange(false)
+                when {
+                    mode == 1 -> onSlideEnd(released && !cancelled)
+                    mode == 2 || cancelled -> Unit
+                    released && upUptime - down.uptimeMillis <= 300 -> {
+                        if (pendingTap?.isActive == true &&
+                            upUptime - lastTapUptime <= 300
+                        ) {
+                            pendingTap?.cancel()
+                            lastTapUptime = 0L
+                            val third = size.width / 3f
+                            when {
+                                down.position.x < third ->
+                                    onDoubleTapSeek(false)
+                                down.position.x > third * 2 ->
+                                    onDoubleTapSeek(true)
+                            }
+                        } else {
+                            lastTapUptime = upUptime
+                            pendingTap = launch {
+                                delay(300)
+                                onTap()
+                            }
+                        }
+                    }
+                }
+            }
         },
     )
 }
@@ -1115,6 +1270,80 @@ private fun BoxScope.BoostBanner(active: Boolean) {
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
         )
     }
+}
+
+/**
+ * Heads-up display while seeking by slide or by the seek bar:
+ * the frame at the target position (when one could be read),
+ * the target time, and — for slide-seek — the signed delta
+ * from where the drag started.
+ */
+@Composable
+private fun BoxScope.SeekHud(targetMs: Long, deltaMs: Long?, uri: Uri) {
+    val frame = rememberFrameBitmap(uri, targetMs)
+    Column(
+        Modifier.align(Alignment.Center)
+            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+            .padding(10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (frame != null) {
+            Image(
+                frame.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(176.dp, 99.dp)
+                    .clip(RoundedCornerShape(8.dp)),
+            )
+            Spacer(Modifier.height(6.dp))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                formatDuration(targetMs),
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+            )
+            if (deltaMs != null && deltaMs != 0L) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    (if (deltaMs > 0) "+" else "−") +
+                        formatDuration(abs(deltaMs)),
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The frame at a position, read with MediaMetadataRetriever.
+ * Requests are keyed by whole seconds and briefly delayed, so a
+ * fast drag supersedes stale reads instead of queueing them;
+ * the previous frame stays on screen while the next one loads.
+ */
+@Composable
+private fun rememberFrameBitmap(uri: Uri, positionMs: Long): Bitmap? {
+    val context = LocalContext.current
+    val frame by produceState<Bitmap?>(null, uri, positionMs / 1_000) {
+        delay(80)
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(context, uri)
+                    retriever.getFrameAtTime(
+                        positionMs * 1_000,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    )
+                } finally {
+                    runCatching { retriever.release() }
+                }
+            }.getOrNull()
+        }
+        if (loaded != null) value = loaded
+    }
+    return frame
 }
 
 @Composable
