@@ -66,7 +66,7 @@ class PlayerActivity : ComponentActivity() {
     // onNewIntent when another video is tapped in the library
     // while this activity sits in PiP).
     private var startId by mutableLongStateOf(-1L)
-    private var queueIds by mutableStateOf(LongArray(0))
+    private var queueIds by mutableStateOf<List<Long>>(emptyList())
     private var directionDown by mutableStateOf(true)
 
     // PiP context reported by PlayerScreen (main thread only).
@@ -167,7 +167,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun readIntent(intent: Intent) {
         startId = intent.getLongExtra(EXTRA_START_ID, -1L)
-        queueIds = intent.getLongArrayExtra(EXTRA_QUEUE_IDS) ?: LongArray(0)
+        queueIds = intent.getLongArrayExtra(EXTRA_QUEUE_IDS)?.toList() ?: emptyList()
         directionDown = intent.getBooleanExtra(EXTRA_DIRECTION_DOWN, true)
     }
 
@@ -359,7 +359,7 @@ private fun PlayerRoot(
     player: Player?,
     inPip: Boolean,
     startId: Long,
-    queueIds: LongArray,
+    queueIds: List<Long>,
     directionDown: Boolean,
     onDirectionChange: (Boolean) -> Unit,
     audioOnly: Boolean,
