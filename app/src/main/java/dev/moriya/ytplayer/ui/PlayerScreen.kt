@@ -438,9 +438,12 @@ fun PlayerScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Audio-only and PiP sit at the left end, inside the
-            // left thumb's reach (Yosuke, 2026-11-30; batch-3 H2).
+            // Audio-only and PiP sit in the left thumb's arc —
+            // not at the very edge, which is hard to operate, but
+            // ~20-30% in from the left (Yosuke, 2026-11-30,
+            // correcting his first "left end" wording; batch-3 H2).
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.width(140.dp))
                 IconButton(onClick = { onAudioOnlyChange(!audioOnly) }) {
                     Icon(
                         Icons.Filled.MusicNote,
@@ -523,8 +526,10 @@ fun PlayerScreen(
             Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Audio-only and PiP first: the left end of the row is
-            // the left thumb's home zone (Yosuke, 2026-11-30; H2).
+            // Audio-only and PiP first, inset from the edge into
+            // the left thumb's arc (~20-30% from the left; the
+            // very edge is hard to operate — Yosuke, 2026-11-30).
+            Spacer(Modifier.width(36.dp))
             IconButton(
                 onClick = { onAudioOnlyChange(!audioOnly) },
                 modifier = Modifier.size(40.dp),
