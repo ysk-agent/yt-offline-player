@@ -12,7 +12,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +30,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -34,9 +39,14 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.zIndex
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Replay10
@@ -51,10 +61,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -162,6 +174,9 @@ fun PlayerScreen(
 ) {
     var currentId by remember { mutableLongStateOf(video.mediaId) }
     val current = queue.firstOrNull { it.mediaId == currentId } ?: video
+    // The live play order (mediaIds), mirroring the player's
+    // timeline. The queue sheet edits this; loadQueue resets it.
+    var queueOrder by remember { mutableStateOf<List<Long>>(emptyList()) }
 
     fun orderedQueue(down: Boolean): List<VideoEntity> =
         if (down) queue else queue.reversed()
@@ -174,6 +189,7 @@ fun PlayerScreen(
         p.setMediaItems(ordered.map(::mediaItemFor), index, startPosMs)
         p.prepare()
         p.playWhenReady = wasPlayWhenReady || p.playWhenReady
+        queueOrder = ordered.map { it.mediaId }
     }
 
     // Start (or switch to) the tapped video, as a queue.
@@ -186,6 +202,17 @@ fun PlayerScreen(
                 if (video.positionMs > 5_000) video.positionMs else 0,
             )
             p.playWhenReady = true
+        }
+    }
+
+    // Adopt the player's existing timeline (a restored session, or
+    // returning via the mini bar) when no queue was loaded here.
+    LaunchedEffect(player) {
+        val p = player ?: return@LaunchedEffect
+        if (queueOrder.isEmpty() && p.mediaItemCount > 0) {
+            queueOrder = (0 until p.mediaItemCount).mapNotNull {
+                p.getMediaItemAt(it).mediaId.toLongOrNull()
+            }
         }
     }
 
@@ -216,6 +243,20 @@ fun PlayerScreen(
     var scrubbing by remember { mutableStateOf(false) }
     var scrubPos by remember { mutableFloatStateOf(0f) }
     var showTagSheet by remember { mutableStateOf(false) }
+    var showQueue by remember { mutableStateOf(false) }
+    // Autoplay countdown (batch 3 H5: never an ambush). The toggle
+    // persists in the same prefs file the service uses for speed.
+    val uiContext = LocalContext.current
+    var autoplayCountdown by remember {
+        mutableStateOf(
+            uiContext.getSharedPreferences("ytplayer", android.content.Context.MODE_PRIVATE)
+                .getBoolean("autoplay_countdown", true)
+        )
+    }
+    var countdownNextId by remember { mutableStateOf<Long?>(null) }
+    var countdownLeft by remember { mutableFloatStateOf(0f) }
+    var countdownArmedFor by remember { mutableLongStateOf(-1L) }
+    var countdownSuppressedFor by remember { mutableLongStateOf(-1L) }
 
     // Tag state for the video on screen, derived from the event log.
     val videoEvents = events.filter {
@@ -407,6 +448,7 @@ fun PlayerScreen(
         }
     }
 
+    val inPipLatest by rememberUpdatedState(inPip)
     LaunchedEffect(player) {
         while (true) {
             if (!scrubbing) {
@@ -417,7 +459,44 @@ fun PlayerScreen(
             // The speed display follows the player's actual speed, so the
             // UI can only claim a speed that is really in effect.
             speed = player.playbackParameters.speed
+            // Autoplay countdown: arm once the video is well into its
+            // body, fire in the last moment, so the transition is
+            // announced with time to cancel instead of an ambush.
+            if (autoplayCountdown && !inPipLatest && countdownNextId == null) {
+                val idx = queueOrder.indexOf(currentId)
+                val dur = player.duration
+                val remain = if (dur > 0) dur - player.currentPosition else -1L
+                if (idx >= 0 && idx < queueOrder.size - 1 && player.isPlaying) {
+                    if (remain > 5_000) countdownArmedFor = currentId
+                    if (remain in 1..700 && countdownArmedFor == currentId &&
+                        countdownSuppressedFor != currentId
+                    ) {
+                        player.pause()
+                        countdownNextId = queueOrder[idx + 1]
+                        countdownLeft = 10f
+                    }
+                }
+            }
             delay(500)
+        }
+    }
+
+    // The countdown itself: reaching zero starts the next video.
+    LaunchedEffect(countdownNextId) {
+        val target = countdownNextId ?: return@LaunchedEffect
+        if (target == currentId) {
+            countdownNextId = null
+            return@LaunchedEffect
+        }
+        while (countdownLeft > 0f) {
+            delay(100)
+            countdownLeft -= 0.1f
+        }
+        countdownNextId = null
+        val idx = queueOrder.indexOf(target)
+        if (idx >= 0) {
+            player.seekTo(idx, 0)
+            player.play()
         }
     }
 
@@ -428,6 +507,26 @@ fun PlayerScreen(
                 onSavePosition(currentId, player.currentPosition)
             }
         }
+    }
+
+    // Countdown actions, shared by the portrait and landscape cards.
+    val countdownPlayNow: () -> Unit = {
+        val target = countdownNextId
+        countdownNextId = null
+        if (target != null) {
+            val idx = queueOrder.indexOf(target)
+            if (idx >= 0) {
+                player.seekTo(idx, 0)
+                player.play()
+            }
+        }
+    }
+    val countdownCancel: () -> Unit = {
+        countdownSuppressedFor = currentId
+        countdownNextId = null
+    }
+    val countdownNext = countdownNextId?.let { id ->
+        queue.firstOrNull { it.mediaId == id }
     }
 
     if (inPip) {
@@ -528,6 +627,9 @@ fun PlayerScreen(
                 }
                 IconButton(onClick = onEnterPip, enabled = !audioOnly) {
                     Icon(Icons.Filled.PictureInPictureAlt, contentDescription = "PiP")
+                }
+                IconButton(onClick = { showQueue = true }) {
+                    Icon(Icons.Filled.PlaylistPlay, contentDescription = "キュー")
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -717,6 +819,19 @@ fun PlayerScreen(
                         )
                     }
                 }
+                if (countdownNext != null) {
+                    Box(
+                        Modifier.align(Alignment.BottomCenter)
+                            .padding(bottom = 120.dp),
+                    ) {
+                        CountdownCard(
+                            nextTitle = countdownNext.title,
+                            secondsLeft = countdownLeft,
+                            onPlayNow = countdownPlayNow,
+                            onCancel = countdownCancel,
+                        )
+                    }
+                }
                 androidx.compose.animation.AnimatedVisibility(
                     visible = chromeVisible,
                     enter = androidx.compose.animation.fadeIn(),
@@ -740,8 +855,16 @@ fun PlayerScreen(
             // of controls at the bottom. The subtitle band belongs
             // between zones 2 and 3 once a subtitle source exists.
             val ordered = orderedQueue(directionDown)
-            val queueIndex = ordered.indexOfFirst { it.mediaId == currentId }
-            val nextUp = if (queueIndex >= 0) ordered.getOrNull(queueIndex + 1) else null
+            val effectiveOrder = queueOrder.ifEmpty {
+                ordered.map { it.mediaId }
+            }
+            val queueIndex = effectiveOrder.indexOf(currentId)
+            val nextUp = if (queueIndex >= 0) {
+                effectiveOrder.getOrNull(queueIndex + 1)
+                    ?.let { id -> queue.firstOrNull { it.mediaId == id } }
+            } else {
+                null
+            }
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars)) {
                 Column(
                     Modifier.fillMaxWidth().weight(1f).padding(horizontal = 16.dp),
@@ -828,7 +951,7 @@ fun PlayerScreen(
                         )
                         if (queueIndex >= 0) {
                             Text(
-                                "${queueIndex + 1} / ${ordered.size}",
+                                "${queueIndex + 1} / ${effectiveOrder.size}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -852,6 +975,12 @@ fun PlayerScreen(
                         }) {
                             Text(
                                 if (directionDown) "下方向" else "上方向",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                        }
+                        TextButton(onClick = { showQueue = true }) {
+                            Text(
+                                "キュー",
                                 style = MaterialTheme.typography.titleSmall,
                             )
                         }
@@ -944,6 +1073,14 @@ fun PlayerScreen(
                     }
                 }
                 portraitControls()
+                if (countdownNext != null) {
+                    CountdownCard(
+                        nextTitle = countdownNext.title,
+                        secondsLeft = countdownLeft,
+                        onPlayNow = countdownPlayNow,
+                        onCancel = countdownCancel,
+                    )
+                }
             }
         }
     }
@@ -958,6 +1095,49 @@ fun PlayerScreen(
             onRemoveAutoTag = { tag -> onRemoveAutoTag(current, tag) },
             onRemoveManualTag = { tag -> onRemoveManualTag(current, tag) },
             onDismiss = { showTagSheet = false },
+        )
+    }
+
+    if (showQueue) {
+        QueueSheet(
+            order = queueOrder.ifEmpty {
+                orderedQueue(directionDown).map { it.mediaId }
+            },
+            entities = queue.associateBy { it.mediaId },
+            currentId = currentId,
+            autoplayCountdown = autoplayCountdown,
+            onAutoplayChange = { enabled ->
+                autoplayCountdown = enabled
+                uiContext.getSharedPreferences(
+                    "ytplayer", android.content.Context.MODE_PRIVATE,
+                ).edit().putBoolean("autoplay_countdown", enabled).apply()
+            },
+            onJump = { id ->
+                val idx = queueOrder.indexOf(id)
+                if (idx >= 0) {
+                    player.seekTo(idx, 0)
+                    player.play()
+                }
+                showQueue = false
+            },
+            onRemove = { id ->
+                val idx = queueOrder.indexOf(id)
+                if (idx >= 0) {
+                    player.removeMediaItem(idx)
+                    queueOrder = queueOrder - id
+                    if (id == currentId) {
+                        currentId = queueOrder.getOrNull(idx)
+                            ?: queueOrder.lastOrNull() ?: currentId
+                    }
+                }
+            },
+            onMove = { from, to ->
+                player.moveMediaItem(from, to)
+                queueOrder = queueOrder.toMutableList().apply {
+                    add(to, removeAt(from))
+                }
+            },
+            onDismiss = { showQueue = false },
         )
     }
 }
@@ -1010,6 +1190,255 @@ private fun TagChipView(
                         contentDescription = "外す",
                         modifier = Modifier.size(13.dp),
                     )
+                }
+            }
+        }
+    }
+}
+
+/** The announced next video, with time to cancel (batch 3 H5). */
+@Composable
+private fun CountdownCard(
+    nextTitle: String,
+    secondsLeft: Float,
+    onPlayNow: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Text(
+                "次の動画まで ${kotlin.math.ceil(secondsLeft).toInt()} 秒",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                nextTitle,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Box(
+                Modifier.fillMaxWidth().height(4.dp)
+                    .padding(top = 2.dp)
+                    .background(
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
+                        RoundedCornerShape(2.dp),
+                    ),
+            ) {
+                Box(
+                    Modifier.fillMaxWidth(
+                        (secondsLeft / 10f).coerceIn(0f, 1f),
+                    ).height(4.dp)
+                        .background(
+                            MaterialTheme.colorScheme.primary,
+                            RoundedCornerShape(2.dp),
+                        ),
+                )
+            }
+            Row {
+                TextButton(onClick = onPlayNow) { Text("今すぐ再生") }
+                TextButton(onClick = onCancel) { Text("キャンセル") }
+            }
+        }
+    }
+}
+
+/**
+ * The queue as a physical list (batch 3 H5): drag the handle to
+ * reorder, swipe a row away to remove it, tap to jump. The header
+ * carries the autoplay-countdown toggle. Every edit goes straight
+ * to the player's timeline, and the service persists the result.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun QueueSheet(
+    order: List<Long>,
+    entities: Map<Long, VideoEntity>,
+    currentId: Long,
+    autoplayCountdown: Boolean,
+    onAutoplayChange: (Boolean) -> Unit,
+    onJump: (Long) -> Unit,
+    onRemove: (Long) -> Unit,
+    onMove: (Int, Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = androidx.compose.material3.rememberModalBottomSheetState()
+    androidx.compose.material3.ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "キュー (${order.size})",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f),
+            )
+            Text("自動再生", style = MaterialTheme.typography.bodyMedium)
+            Switch(
+                checked = autoplayCountdown,
+                onCheckedChange = onAutoplayChange,
+            )
+        }
+        val listState = rememberLazyListState()
+        val orderLatest by rememberUpdatedState(order)
+        var draggingId by remember { mutableStateOf<Long?>(null) }
+        var dragAccum by remember { mutableFloatStateOf(0f) }
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                vertical = 8.dp,
+            ),
+        ) {
+            items(order, key = { it }) { id ->
+                val entity = entities[id]
+                val isCurrent = id == currentId
+                val dismissState =
+                    androidx.compose.material3.rememberSwipeToDismissBoxState(
+                        confirmValueChange = { value ->
+                            if (value ==
+                                androidx.compose.material3.SwipeToDismissBoxValue.EndToStart
+                            ) {
+                                onRemove(id)
+                                true
+                            } else {
+                                false
+                            }
+                        },
+                    )
+                androidx.compose.material3.SwipeToDismissBox(
+                    state = dismissState,
+                    enableDismissFromStartToEnd = false,
+                    backgroundContent = {
+                        Box(
+                            Modifier.fillMaxSize()
+                                .background(Color(0xFF7A2E2E)),
+                            contentAlignment = Alignment.CenterEnd,
+                        ) {
+                            Text(
+                                "削除",
+                                color = Color.White,
+                                modifier = Modifier.padding(end = 16.dp),
+                            )
+                        }
+                    },
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .background(
+                                if (isCurrent) {
+                                    MaterialTheme.colorScheme.primary
+                                        .copy(alpha = 0.15f)
+                                } else {
+                                    MaterialTheme.colorScheme.surface
+                                },
+                            )
+                            .then(
+                                if (draggingId == id) {
+                                    Modifier.zIndex(1f).graphicsLayer {
+                                        translationY = dragAccum
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .clickable { onJump(id) }
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Filled.DragHandle,
+                            contentDescription = "並び替え",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.pointerInput(id) {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = {
+                                        draggingId = id
+                                        dragAccum = 0f
+                                    },
+                                    onDragEnd = {
+                                        draggingId = null
+                                        dragAccum = 0f
+                                    },
+                                    onDragCancel = {
+                                        draggingId = null
+                                        dragAccum = 0f
+                                    },
+                                    onDrag = { change, amount ->
+                                        change.consume()
+                                        dragAccum += amount.y
+                                        val info = listState.layoutInfo
+                                        val mine = info.visibleItemsInfo
+                                            .firstOrNull { it.key == id }
+                                        if (mine != null) {
+                                            val center = mine.offset +
+                                                dragAccum + mine.size / 2f
+                                            val target = info.visibleItemsInfo
+                                                .firstOrNull { item ->
+                                                    item.key != id &&
+                                                        center >= item.offset &&
+                                                        center < item.offset + item.size
+                                                }
+                                            if (target != null) {
+                                                val from =
+                                                    orderLatest.indexOf(id)
+                                                val to = orderLatest.indexOf(
+                                                    target.key as Long,
+                                                )
+                                                if (from >= 0 && to >= 0 &&
+                                                    from != to
+                                                ) {
+                                                    onMove(from, to)
+                                                    dragAccum -=
+                                                        (target.offset - mine.offset)
+                                                            .toFloat()
+                                                }
+                                            }
+                                        }
+                                    },
+                                )
+                            },
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                entity?.title ?: "(不明)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val sub = listOfNotNull(
+                                entity?.channel,
+                                entity?.durationMs?.takeIf { it > 0 }
+                                    ?.let { formatDuration(it) },
+                            ).joinToString(" · ")
+                            if (sub.isNotEmpty()) {
+                                Text(
+                                    sub,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme
+                                        .onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (isCurrent) {
+                            Text(
+                                "再生中",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
                 }
             }
         }

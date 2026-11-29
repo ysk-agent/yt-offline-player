@@ -1,11 +1,18 @@
 package dev.moriya.ytplayer.player
 
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import dev.moriya.ytplayer.data.IndexDb
+import dev.moriya.ytplayer.data.LibraryRepository
+import kotlinx.coroutines.runBlocking
 
 /**
  * Owns the ExoPlayer so playback continues with the screen off or the
@@ -29,7 +36,65 @@ class PlaybackService : MediaSessionService() {
                 prefs.edit().putFloat(KEY_SPEED, params.speed).apply()
             }
         })
+        // The queue is explicit and physical (batch 3 H5): persist
+        // the timeline on every change, and restore it when the
+        // service is recreated, so an edited queue survives the
+        // process. Positions themselves live in the Room index.
+        val persistQueue = {
+            val ids = (0 until player.mediaItemCount).joinToString(",") {
+                player.getMediaItemAt(it).mediaId
+            }
+            prefs.edit()
+                .putString(KEY_QUEUE, ids)
+                .putInt(KEY_QUEUE_INDEX, player.currentMediaItemIndex)
+                .apply()
+        }
+        player.addListener(object : Player.Listener {
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                persistQueue()
+            }
+
+            override fun onMediaItemTransition(
+                mediaItem: MediaItem?,
+                reason: Int,
+            ) {
+                persistQueue()
+            }
+        })
         mediaSession = MediaSession.Builder(this, player).build()
+        val savedIds = prefs.getString(KEY_QUEUE, null)
+            ?.split(",")
+            ?.mapNotNull { it.toLongOrNull() }
+            ?: emptyList()
+        if (savedIds.isNotEmpty()) {
+            val startIndex = prefs.getInt(KEY_QUEUE_INDEX, 0)
+                .coerceIn(0, savedIds.size - 1)
+            Thread {
+                val startPos = runCatching {
+                    runBlocking {
+                        IndexDb.get(this@PlaybackService).videos().all()
+                            .firstOrNull { it.mediaId == savedIds[startIndex] }
+                            ?.positionMs ?: 0L
+                    }
+                }.getOrDefault(0L)
+                Handler(Looper.getMainLooper()).post {
+                    if (player.mediaItemCount == 0) {
+                        player.setMediaItems(
+                            savedIds.map { id ->
+                                MediaItem.Builder()
+                                    .setMediaId(id.toString())
+                                    .setUri(LibraryRepository.contentUri(id))
+                                    .build()
+                            },
+                            startIndex,
+                            if (startPos > 5_000) startPos else 0L,
+                        )
+                        player.prepare()
+                        player.playWhenReady = false
+                    }
+                }
+            }.start()
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
@@ -54,5 +119,7 @@ class PlaybackService : MediaSessionService() {
     private companion object {
         const val PREFS = "ytplayer"
         const val KEY_SPEED = "speed"
+        const val KEY_QUEUE = "queue_ids"
+        const val KEY_QUEUE_INDEX = "queue_index"
     }
 }

@@ -145,12 +145,12 @@ private fun LibraryRoot(
 
     // Open the player activity on top of the library, handing it
     // the visible (filtered) list as its queue.
-    fun openPlayer(entity: VideoEntity) {
+    fun openPlayer(entity: VideoEntity, queueOverride: List<Long>? = null) {
         playerLauncher.launch(
             PlayerActivity.intent(
                 context = context,
                 startId = entity.mediaId,
-                queueIds = queue.map { it.mediaId },
+                queueIds = queueOverride ?: queue.map { it.mediaId },
                 directionDown = directionDown,
             )
         )
@@ -182,7 +182,16 @@ private fun LibraryRoot(
         NowPlayingBar(
             player = player,
             videos = videos,
-            onOpen = { entity -> openPlayer(entity) },
+            onOpen = { entity ->
+                // Returning to the player keeps the live (possibly
+                // reordered) queue, not the library's list order.
+                val live = player?.let { p ->
+                    (0 until p.mediaItemCount).mapNotNull {
+                        p.getMediaItemAt(it).mediaId.toLongOrNull()
+                    }
+                } ?: emptyList()
+                openPlayer(entity, live.ifEmpty { null })
+            },
         )
     }
 }

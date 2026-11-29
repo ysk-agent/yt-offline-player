@@ -177,3 +177,16 @@ v0.1.5 zone geometry.
 - The v0.2.0 candidates proceed in the UX track's order
   (shelf + mark watched + reset, queue sheet, per-channel
   speed); Yosuke delegated the ordering on 2026-11-30.
+- v0.2.0 — the shelf candidate: DB v3 (lastPlayedAtMs,
+  watched); finishing a video marks it watched; the library
+  leads with a 続きから shelf (recent first) whose cards carry
+  視聴済み / 最初から actions.
+- v0.2.1 — the queue-sheet candidate: the player's live order
+  is shown in a sheet (drag-handle reorder, swipe to remove,
+  tap to jump), edits go straight to the timeline and the
+  service persists the queue across process death (restored
+  paused on service start; the mini bar reopens with the live
+  order). Autoplay becomes a 10 s countdown card in the last
+  second of a video (armed only after the video is well into
+  its body; 今すぐ再生 / キャンセル), with the toggle on the
+  sheet's header, persisted, default on.
