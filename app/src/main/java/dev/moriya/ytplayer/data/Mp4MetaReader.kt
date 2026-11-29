@@ -108,7 +108,11 @@ object Mp4MetaReader {
     }
 
     internal fun extractFromMoov(moov: ByteArray): Tags {
-        val udta = walk(moov, 0, moov.size).firstOrNull { it.type == "udta" }
+        if (moov.size < 8) return Tags(null, null, null)
+        // The array starts with the moov box's own header; its children
+        // begin after it (16 bytes when the largesize form is used).
+        val header = if (u32(moov, 0) == 1L) 16 else 8
+        val udta = walk(moov, header, moov.size).firstOrNull { it.type == "udta" }
             ?: return Tags(null, null, null)
         // 'meta' carries 4 bytes of version/flags before its children.
         val meta = walk(moov, udta.bodyStart, udta.end).firstOrNull { it.type == "meta" }
