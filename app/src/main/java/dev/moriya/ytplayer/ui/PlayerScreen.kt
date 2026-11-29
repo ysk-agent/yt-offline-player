@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
@@ -29,6 +31,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
@@ -47,6 +51,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -207,6 +212,72 @@ fun PlayerScreen(
     val presentedId = videoEvents.lastOrNull {
         it.type == "candidates_presented"
     }?.eventId
+
+    // --- Video-surface gestures (docs/ux-adoption-plan.md v0.1.9) ---
+    var pillDir by remember { mutableIntStateOf(0) }
+    var pillTotal by remember { mutableIntStateOf(0) }
+    var pillStamp by remember { mutableLongStateOf(0L) }
+    var boostActive by remember { mutableStateOf(false) }
+    var boostBaseSpeed by remember { mutableFloatStateOf(1f) }
+    var chromeVisible by remember { mutableStateOf(true) }
+    var chromeStamp by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(pillStamp) {
+        if (pillStamp > 0L) {
+            delay(900)
+            pillDir = 0
+            pillTotal = 0
+        }
+    }
+    LaunchedEffect(currentId) {
+        chromeVisible = true
+        pillDir = 0
+    }
+    // Landscape chrome lifecycle: fade ~3 s after the last
+    // interaction, only while playing and not scrubbing.
+    LaunchedEffect(chromeVisible, chromeStamp, isPlaying, scrubbing) {
+        if (chromeVisible && isPlaying && !scrubbing) {
+            delay(3_000)
+            chromeVisible = false
+        }
+    }
+
+    fun touchChrome() {
+        chromeVisible = true
+        chromeStamp = System.currentTimeMillis()
+    }
+
+    fun doubleTapSeek(forward: Boolean) {
+        val dir = if (forward) 1 else -1
+        val now = System.currentTimeMillis()
+        pillTotal = if (pillDir == dir && now - pillStamp < 900) {
+            pillTotal + 10
+        } else {
+            10
+        }
+        pillDir = dir
+        pillStamp = now
+        val pos = player.currentPosition
+        val dur = player.duration
+        val target = if (dur > 0) {
+            (pos + dir * 10_000).coerceIn(0, dur)
+        } else {
+            (pos + dir * 10_000).coerceAtLeast(0)
+        }
+        player.seekTo(target)
+        touchChrome()
+    }
+
+    fun setBoost(on: Boolean) {
+        if (on && !boostActive) {
+            boostActive = true
+            boostBaseSpeed = player.playbackParameters.speed
+            player.setPlaybackSpeed(2.0f)
+        } else if (!on && boostActive) {
+            boostActive = false
+            player.setPlaybackSpeed(boostBaseSpeed)
+        }
+    }
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -516,33 +587,54 @@ fun PlayerScreen(
                     AudioOnlySurface(Modifier.fillMaxSize())
                 } else {
                     PlayerSurface(player, Modifier.fillMaxSize().then(sourceRectModifier))
+                    GestureOverlay(
+                        onTap = { touchChrome() },
+                        onDoubleTapSeek = { doubleTapSeek(it) },
+                        onBoostChange = { setBoost(it) },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    SeekPill(pillDir, pillTotal)
+                    BoostBanner(boostActive)
                 }
-                Row(
-                    Modifier.align(Alignment.TopStart)
-                        .windowInsetsPadding(WindowInsets.systemBars),
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = chromeVisible,
+                    enter = androidx.compose.animation.fadeIn(),
+                    exit = androidx.compose.animation.fadeOut(),
+                    modifier = Modifier.align(Alignment.TopStart),
                 ) {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "戻る",
-                            tint = Color.White,
+                    Row(
+                        Modifier.windowInsetsPadding(WindowInsets.systemBars),
+                    ) {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "戻る",
+                                tint = Color.White,
+                            )
+                        }
+                        Text(
+                            current.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color.White,
+                            maxLines = 1,
+                            modifier = Modifier.padding(top = 12.dp),
                         )
                     }
-                    Text(
-                        current.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = Color.White,
-                        maxLines = 1,
-                        modifier = Modifier.padding(top = 12.dp),
-                    )
                 }
-                Column(
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.55f))
-                        .windowInsetsPadding(WindowInsets.systemBars)
-                        .padding(vertical = 2.dp),
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = chromeVisible,
+                    enter = androidx.compose.animation.fadeIn(),
+                    exit = androidx.compose.animation.fadeOut(),
+                    modifier = Modifier.align(Alignment.BottomCenter),
                 ) {
-                    controls()
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .windowInsetsPadding(WindowInsets.systemBars)
+                            .padding(vertical = 2.dp),
+                    ) {
+                        controls()
+                    }
                 }
             }
         } else {
@@ -725,11 +817,20 @@ fun PlayerScreen(
                 if (audioOnly) {
                     AudioOnlySurface(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
                 } else {
-                    PlayerSurface(
-                        player,
-                        Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-                            .then(sourceRectModifier),
-                    )
+                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+                        PlayerSurface(
+                            player,
+                            Modifier.fillMaxSize().then(sourceRectModifier),
+                        )
+                        GestureOverlay(
+                            onTap = { },
+                            onDoubleTapSeek = { doubleTapSeek(it) },
+                            onBoostChange = { setBoost(it) },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        SeekPill(pillDir, pillTotal)
+                        BoostBanner(boostActive)
+                    }
                 }
                 portraitControls()
             }
@@ -915,6 +1016,93 @@ private fun TagSheet(
                 )
             }
         }
+    }
+}
+
+/**
+ * Pointer layer over the video: double-tap on the left/right third
+ * seeks ∓/±10 s (accumulating, see SeekPill); a press held past
+ * ~350 ms boosts playback until release; a plain tap reports via
+ * onTap (landscape uses it to reveal the chrome).
+ */
+@Composable
+private fun GestureOverlay(
+    onTap: () -> Unit,
+    onDoubleTapSeek: (Boolean) -> Unit,
+    onBoostChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier.pointerInput(Unit) {
+            detectTapGestures(
+                onTap = { onTap() },
+                onDoubleTap = { offset ->
+                    val third = size.width / 3f
+                    when {
+                        offset.x < third -> onDoubleTapSeek(false)
+                        offset.x > third * 2 -> onDoubleTapSeek(true)
+                    }
+                },
+                onPress = {
+                    val job = launch {
+                        delay(350)
+                        onBoostChange(true)
+                    }
+                    tryAwaitRelease()
+                    job.cancel()
+                    onBoostChange(false)
+                },
+            )
+        },
+    )
+}
+
+/** The accumulated double-tap seek total, shown on the tapped side. */
+@Composable
+private fun BoxScope.SeekPill(dir: Int, totalSec: Int) {
+    if (dir == 0) return
+    Surface(
+        color = Color.Black.copy(alpha = 0.6f),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .align(if (dir < 0) Alignment.CenterStart else Alignment.CenterEnd)
+            .padding(horizontal = 28.dp),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                if (dir < 0) Icons.Filled.Replay10 else Icons.Filled.Forward10,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                "${totalSec}秒",
+                color = Color.White,
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
+    }
+}
+
+/** Shown while a long-press speed boost is active. */
+@Composable
+private fun BoxScope.BoostBanner(active: Boolean) {
+    if (!active) return
+    Surface(
+        color = Color.Black.copy(alpha = 0.6f),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp),
+    ) {
+        Text(
+            "2x — 長押し中",
+            color = Color.White,
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+        )
     }
 }
 
