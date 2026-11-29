@@ -13,10 +13,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -37,9 +40,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.media3.common.Player
 import dev.moriya.ytplayer.data.VideoEntity
 import dev.moriya.ytplayer.player.PlayerConnection
+import dev.moriya.ytplayer.ui.AppDarkColors
+import dev.moriya.ytplayer.ui.AppLightColors
 import dev.moriya.ytplayer.ui.LibraryScreen
 import dev.moriya.ytplayer.ui.LibraryViewModel
 import dev.moriya.ytplayer.ui.PlayerScreen
@@ -61,18 +67,26 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         connection = PlayerConnection(this)
         connection.connect { controller = it }
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         setContent {
-            MaterialTheme {
-                AppRoot(
-                    viewModel = viewModel,
-                    player = controller,
-                    inPip = inPip,
-                    onPipContextChanged = { open, w, h ->
-                        playerScreenOpen = open
-                        videoWidth = w
-                        videoHeight = h
-                    },
-                )
+            MaterialTheme(
+                colorScheme = if (isSystemInDarkTheme()) AppDarkColors else AppLightColors,
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background,
+                ) {
+                    AppRoot(
+                        viewModel = viewModel,
+                        player = controller,
+                        inPip = inPip,
+                        onPipContextChanged = { open, w, h ->
+                            playerScreenOpen = open
+                            videoWidth = w
+                            videoHeight = h
+                        },
+                    )
+                }
             }
         }
     }
@@ -139,7 +153,7 @@ private fun AppRoot(
     if (!granted) {
         Text(
             "Movies/YT Offline の動画を表示するには、メディアへのアクセス許可が必要です",
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.safeDrawingPadding().padding(16.dp),
         )
         return
     }
@@ -150,7 +164,7 @@ private fun AppRoot(
 
     val current = selected
     if (current == null) {
-        Column {
+        Column(Modifier.safeDrawingPadding()) {
             LibraryScreen(
                 videos, channels,
                 onVideoClick = { selected = it },

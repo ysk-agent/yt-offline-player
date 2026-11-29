@@ -41,7 +41,8 @@ class LibraryRepository(context: Context) {
         for ((mediaId, row) in store) {
             val old = indexed[mediaId]
             if (old != null && old.sizeBytes == row.sizeBytes &&
-                old.dateModifiedSec == row.dateModifiedSec
+                old.dateModifiedSec == row.dateModifiedSec &&
+                old.channel != "<unknown>"
             ) {
                 continue
             }
@@ -112,7 +113,9 @@ class LibraryRepository(context: Context) {
             mediaId = mediaId,
             videoId = str("id"),
             title = str("title") ?: tags?.title ?: row.titleColumn ?: "(無題)",
-            channel = str("channel") ?: tags?.artist ?: row.artistColumn,
+            // MediaStore reports a missing artist as the literal "<unknown>".
+            channel = str("channel") ?: tags?.artist
+                ?: row.artistColumn?.takeUnless { it.equals("<unknown>", true) },
             channelId = str("channel_id"),
             uploadDate = str("upload_date"),
             url = str("url"),
