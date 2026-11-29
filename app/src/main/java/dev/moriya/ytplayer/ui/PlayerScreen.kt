@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -133,6 +135,10 @@ fun PlayerScreen(
                 positionMs = player.currentPosition
                 if (player.duration > 0) durationMs = player.duration
             }
+            // Chip selection follows the player's actual speed, so a
+            // setPlaybackSpeed call that the session drops can never
+            // leave the UI claiming a speed that is not in effect.
+            speed = player.playbackParameters.speed
             delay(500)
         }
     }
@@ -232,17 +238,14 @@ fun PlayerScreen(
             )
         }
 
-        Row(
+        LazyRow(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            for (preset in SPEED_PRESETS) {
+            items(SPEED_PRESETS) { preset ->
                 FilterChip(
                     selected = speed == preset,
-                    onClick = {
-                        speed = preset
-                        player.setPlaybackSpeed(preset)
-                    },
+                    onClick = { player.setPlaybackSpeed(preset) },
                     label = { Text(if (preset == 1.0f) "1x" else "${preset}x") },
                 )
             }

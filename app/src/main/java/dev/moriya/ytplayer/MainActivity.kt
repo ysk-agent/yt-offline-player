@@ -12,8 +12,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -44,8 +44,7 @@ import androidx.core.view.WindowCompat
 import androidx.media3.common.Player
 import dev.moriya.ytplayer.data.VideoEntity
 import dev.moriya.ytplayer.player.PlayerConnection
-import dev.moriya.ytplayer.ui.AppDarkColors
-import dev.moriya.ytplayer.ui.AppLightColors
+import dev.moriya.ytplayer.ui.AppColors
 import dev.moriya.ytplayer.ui.LibraryScreen
 import dev.moriya.ytplayer.ui.LibraryViewModel
 import dev.moriya.ytplayer.ui.PlayerScreen
@@ -69,9 +68,7 @@ class MainActivity : ComponentActivity() {
         connection.connect { controller = it }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContent {
-            MaterialTheme(
-                colorScheme = if (isSystemInDarkTheme()) AppDarkColors else AppLightColors,
-            ) {
+            MaterialTheme(colorScheme = AppColors) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
@@ -161,6 +158,10 @@ private fun AppRoot(
     val videos by viewModel.videos.collectAsState()
     val channels by viewModel.channels.collectAsState()
     var selected by remember { mutableStateOf<VideoEntity?>(null) }
+
+    // The system back button must return to the library, not finish the
+    // activity (playback keeps running in the service either way).
+    BackHandler(enabled = selected != null) { selected = null }
 
     val current = selected
     if (current == null) {

@@ -39,8 +39,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.moriya.ytplayer.data.LibraryRepository
 import dev.moriya.ytplayer.data.VideoEntity
 
@@ -57,9 +59,11 @@ fun LibraryScreen(
     Column(modifier.fillMaxSize()) {
         Text(
             "YT Player",
-            style = MaterialTheme.typography.titleLarge,
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontSize = 19.sp, fontWeight = FontWeight.Bold,
+            ),
             color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
+            modifier = Modifier.padding(start = 16.dp, top = 18.dp, bottom = 4.dp),
         )
         Text(
             "${videos.size} 本の動画",
@@ -115,11 +119,11 @@ private fun VideoRow(video: VideoEntity, onClick: () -> Unit) {
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         VideoThumbnail(video)
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(11.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 video.title,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -128,7 +132,7 @@ private fun VideoRow(video: VideoEntity, onClick: () -> Unit) {
             val sub = buildList {
                 video.channel?.let { add(it) }
                 formatUploadDate(video.uploadDate)?.let { add(it) }
-            }.joinToString(" · ")
+            }.joinToString(" ・ ")
             if (sub.isNotEmpty()) {
                 Text(
                     sub,
@@ -181,7 +185,7 @@ private fun VideoThumbnail(video: VideoEntity) {
         }
         if (video.durationMs > 0) {
             Surface(
-                color = Color.Black.copy(alpha = 0.75f),
+                color = Color.Black.copy(alpha = 0.85f),
                 shape = RoundedCornerShape(4.dp),
                 modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
             ) {
@@ -196,7 +200,7 @@ private fun VideoThumbnail(video: VideoEntity) {
     }
 }
 
-private fun formatDuration(ms: Long): String {
+fun formatDuration(ms: Long): String {
     val totalSec = ms / 1000
     val h = totalSec / 3600
     val m = (totalSec % 3600) / 60

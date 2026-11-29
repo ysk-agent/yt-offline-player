@@ -1,38 +1,22 @@
 package dev.moriya.ytplayer.ui
 
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 
 /**
- * Deliberate app palette. Until v0.1.1 the app used a bare MaterialTheme
- * (light scheme) over the dark android:Theme.Material window background,
- * which produced the washed-out grey-on-dark look. The schemes below are
- * complete and paired with a root Surface that actually paints the
- * background, so text/surface contrast is coherent in both modes.
+ * House palette shared with yt-client and yt-dl-test: both use
+ * Theme.Material3.Dark with window background #0B0B10, and yt-client's
+ * Ui.kt fixes BG #0B0B10 / SURFACE #17171F / TEXT #F5F5F7 /
+ * MUTED #B9B9C4. This app is dark-only with the same values, on top of
+ * the Material 3 dark baseline for the remaining roles.
  */
-val AppDarkColors = darkColorScheme(
-    primary = Color(0xFF8AB4F8),
-    onPrimary = Color(0xFF0B2A5B),
-    primaryContainer = Color(0xFF1D3A5F),
-    onPrimaryContainer = Color(0xFFD3E3FD),
-    background = Color(0xFF101214),
-    onBackground = Color(0xFFE8EAED),
-    surface = Color(0xFF101214),
-    onSurface = Color(0xFFE8EAED),
-    surfaceVariant = Color(0xFF232628),
-    onSurfaceVariant = Color(0xFFACB2B6),
-    outline = Color(0xFF5F6368),
-)
-
-val AppLightColors = lightColorScheme(
-    primary = Color(0xFF1A73E8),
-    onPrimary = Color.White,
-    background = Color(0xFFFAFAFA),
-    onBackground = Color(0xFF1A1C1E),
-    surface = Color(0xFFFAFAFA),
-    onSurface = Color(0xFF1A1C1E),
-    surfaceVariant = Color(0xFFE8EAED),
-    onSurfaceVariant = Color(0xFF5F6368),
-    outline = Color(0xFFBDC1C6),
+val AppColors = darkColorScheme(
+    background = Color(0xFF0B0B10),
+    onBackground = Color(0xFFF5F5F7),
+    surface = Color(0xFF0B0B10),
+    onSurface = Color(0xFFF5F5F7),
+    surfaceVariant = Color(0xFF17171F),
+    surfaceContainer = Color(0xFF17171F),
+    surfaceContainerHigh = Color(0xFF1E1E28),
+    onSurfaceVariant = Color(0xFFB9B9C4),
 )
