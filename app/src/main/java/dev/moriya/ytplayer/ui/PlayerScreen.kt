@@ -438,6 +438,24 @@ fun PlayerScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // Audio-only and PiP sit at the left end, inside the
+            // left thumb's reach (Yosuke, 2026-11-30; batch-3 H2).
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { onAudioOnlyChange(!audioOnly) }) {
+                    Icon(
+                        Icons.Filled.MusicNote,
+                        contentDescription = "音声のみ",
+                        tint = if (audioOnly) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                    )
+                }
+                IconButton(onClick = onEnterPip, enabled = !audioOnly) {
+                    Icon(Icons.Filled.PictureInPictureAlt, contentDescription = "PiP")
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { player.seekToPreviousMediaItem() }) {
                     Icon(Icons.Filled.SkipPrevious, contentDescription = "前の動画")
@@ -458,22 +476,6 @@ fun PlayerScreen(
                         " / ${formatDuration(durationMs)}",
                     style = MaterialTheme.typography.bodySmall,
                 )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { onAudioOnlyChange(!audioOnly) }) {
-                    Icon(
-                        Icons.Filled.MusicNote,
-                        contentDescription = "音声のみ",
-                        tint = if (audioOnly) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                    )
-                }
-                IconButton(onClick = onEnterPip, enabled = !audioOnly) {
-                    Icon(Icons.Filled.PictureInPictureAlt, contentDescription = "PiP")
-                }
             }
         }
         Row(
@@ -521,6 +523,29 @@ fun PlayerScreen(
             Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // Audio-only and PiP first: the left end of the row is
+            // the left thumb's home zone (Yosuke, 2026-11-30; H2).
+            IconButton(
+                onClick = { onAudioOnlyChange(!audioOnly) },
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(
+                    Icons.Filled.MusicNote,
+                    contentDescription = "音声のみ",
+                    tint = if (audioOnly) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                )
+            }
+            IconButton(
+                onClick = onEnterPip,
+                enabled = !audioOnly,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(Icons.Filled.PictureInPictureAlt, contentDescription = "PiP")
+            }
             IconButton(
                 onClick = { player.seekToPreviousMediaItem() },
                 modifier = Modifier.size(40.dp),
@@ -552,27 +577,6 @@ fun PlayerScreen(
                     "速度 ${formatRate(speed)}x",
                     style = MaterialTheme.typography.titleSmall,
                 )
-            }
-            IconButton(
-                onClick = { onAudioOnlyChange(!audioOnly) },
-                modifier = Modifier.size(40.dp),
-            ) {
-                Icon(
-                    Icons.Filled.MusicNote,
-                    contentDescription = "音声のみ",
-                    tint = if (audioOnly) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                )
-            }
-            IconButton(
-                onClick = onEnterPip,
-                enabled = !audioOnly,
-                modifier = Modifier.size(40.dp),
-            ) {
-                Icon(Icons.Filled.PictureInPictureAlt, contentDescription = "PiP")
             }
         }
     }
