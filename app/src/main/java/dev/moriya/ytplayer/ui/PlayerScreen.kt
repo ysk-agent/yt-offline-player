@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -16,13 +17,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +56,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -89,6 +96,10 @@ private fun mediaItemFor(entity: VideoEntity): MediaItem = MediaItem.Builder()
  * order follows [directionDown]: down = the item below in the library
  * list, up = the item above; toggling rebuilds the queue around the
  * current video at its current position.
+ *
+ * Audio-only mode disables the video track (the note button, or the
+ * PiP minimize action): only the audio is decoded and the surface is
+ * replaced by a note placeholder.
  */
 @Composable
 fun PlayerScreen(
@@ -96,6 +107,9 @@ fun PlayerScreen(
     queue: List<VideoEntity>,
     directionDown: Boolean,
     onDirectionChange: (Boolean) -> Unit,
+    audioOnly: Boolean,
+    onAudioOnlyChange: (Boolean) -> Unit,
+    onEnterPip: () -> Unit,
     player: Player?,
     inPip: Boolean,
     onBack: () -> Unit,
@@ -132,6 +146,14 @@ fun PlayerScreen(
         }
     }
 
+    // Audio-only mode disables the video track entirely.
+    LaunchedEffect(player, audioOnly) {
+        val p = player ?: return@LaunchedEffect
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnly)
+            .build()
+    }
+
     if (player == null) {
         Text("プレイヤーに接続しています…", modifier = Modifier.padding(16.dp))
         return
@@ -149,6 +171,14 @@ fun PlayerScreen(
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+                if (!playing && player.currentMediaItem?.mediaId == currentId.toString()) {
+                    val pos = player.currentPosition
+                    val dur = player.duration
+                    onSavePosition(
+                        currentId,
+                        if (dur > 0 && pos >= dur - 2_000) 0 else pos,
+                    )
+                }
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -262,38 +292,19 @@ fun PlayerScreen(
         return
     }
 
-    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars)) {
-        Row(Modifier.fillMaxWidth()) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る")
-            }
-            Column(Modifier.padding(top = 8.dp)) {
-                Text(current.title, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                current.channel?.let {
-                    Text(
-                        it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-
-        PlayerSurface(
-            player,
-            Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-                .onGloballyPositioned { coords ->
-                    val pos = coords.positionInWindow()
-                    onSourceRectChanged(
-                        Rect(
-                            pos.x.toInt(), pos.y.toInt(),
-                            (pos.x + coords.size.width).toInt(),
-                            (pos.y + coords.size.height).toInt(),
-                        )
-                    )
-                },
+    val sourceRectModifier = Modifier.onGloballyPositioned { coords ->
+        val pos = coords.positionInWindow()
+        onSourceRectChanged(
+            Rect(
+                pos.x.toInt(), pos.y.toInt(),
+                (pos.x + coords.size.width).toInt(),
+                (pos.y + coords.size.height).toInt(),
+            )
         )
+    }
 
+    @Composable
+    fun controls() {
         SeekBar(
             positionMs = if (scrubbing) scrubPos.toLong() else positionMs,
             durationMs = durationMs,
@@ -309,13 +320,15 @@ fun PlayerScreen(
             },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
         )
-
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { player.seekToPreviousMediaItem() }) {
+                    Icon(Icons.Filled.SkipPrevious, contentDescription = "前の動画")
+                }
                 IconButton(onClick = {
                     if (player.isPlaying) player.pause() else player.play()
                 }) {
@@ -324,6 +337,9 @@ fun PlayerScreen(
                         contentDescription = if (isPlaying) "一時停止" else "再生",
                     )
                 }
+                IconButton(onClick = { player.seekToNextMediaItem() }) {
+                    Icon(Icons.Filled.SkipNext, contentDescription = "次の動画")
+                }
                 Text(
                     "${formatDuration(if (scrubbing) scrubPos.toLong() else positionMs)}" +
                         " / ${formatDuration(durationMs)}",
@@ -331,30 +347,147 @@ fun PlayerScreen(
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = {
-                    val next = !directionDown
-                    onDirectionChange(next)
-                    loadQueue(player, current, next, player.currentPosition)
-                }) {
-                    Text(
-                        if (directionDown) "次: 下方向" else "次: 上方向",
-                        style = MaterialTheme.typography.titleSmall,
+                IconButton(onClick = { onAudioOnlyChange(!audioOnly) }) {
+                    Icon(
+                        Icons.Filled.MusicNote,
+                        contentDescription = "音声のみ",
+                        tint = if (audioOnly) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
                     )
                 }
-                TextButton(onClick = { player.setPlaybackSpeed(nextRate(speed)) }) {
-                    Text(
-                        "速度 ${formatRate(speed)}x",
-                        style = MaterialTheme.typography.titleSmall,
-                    )
+                IconButton(onClick = onEnterPip, enabled = !audioOnly) {
+                    Icon(Icons.Filled.PictureInPictureAlt, contentDescription = "PiP")
                 }
             }
         }
-        Text(
-            "戻る・ホーム・画面消灯でも再生は続きます（バックグラウンド再生）",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(16.dp, 8.dp),
-        )
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = {
+                val next = !directionDown
+                onDirectionChange(next)
+                loadQueue(player, current, next, player.currentPosition)
+            }) {
+                Text(
+                    if (directionDown) "次: 下方向" else "次: 上方向",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+            }
+            TextButton(onClick = { player.setPlaybackSpeed(nextRate(speed)) }) {
+                Text(
+                    "速度 ${formatRate(speed)}x",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+            }
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        if (maxWidth > maxHeight) {
+            // Landscape: the video fills the screen and the controls are
+            // overlaid at the bottom inside the safe area. (The portrait
+            // column layout overflows a landscape screen, which used to
+            // push the seek bar into the system gesture area.)
+            Box(Modifier.fillMaxSize().background(Color.Black)) {
+                if (audioOnly) {
+                    AudioOnlySurface(Modifier.fillMaxSize())
+                } else {
+                    PlayerSurface(player, Modifier.fillMaxSize().then(sourceRectModifier))
+                }
+                Row(
+                    Modifier.align(Alignment.TopStart)
+                        .windowInsetsPadding(WindowInsets.systemBars),
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "戻る",
+                            tint = Color.White,
+                        )
+                    }
+                    Text(
+                        current.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                }
+                Column(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .windowInsetsPadding(WindowInsets.systemBars)
+                        .padding(vertical = 2.dp),
+                ) {
+                    controls()
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars)) {
+                Row(Modifier.fillMaxWidth()) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る")
+                    }
+                    Column(Modifier.padding(top = 8.dp)) {
+                        Text(
+                            current.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                        )
+                        current.channel?.let {
+                            Text(
+                                it,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                if (audioOnly) {
+                    AudioOnlySurface(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                } else {
+                    PlayerSurface(
+                        player,
+                        Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                            .then(sourceRectModifier),
+                    )
+                }
+                controls()
+                Text(
+                    "戻る・ホーム・画面消灯でも再生は続きます（バックグラウンド再生）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(16.dp, 8.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AudioOnlySurface(modifier: Modifier = Modifier) {
+    Box(
+        modifier.background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                Icons.Filled.MusicNote,
+                contentDescription = null,
+                modifier = Modifier.size(64.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                "音声のみ",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

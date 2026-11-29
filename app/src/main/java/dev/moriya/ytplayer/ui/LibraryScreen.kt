@@ -199,6 +199,21 @@ private fun VideoThumbnail(video: VideoEntity) {
                 )
             }
         }
+        // Watched-position bar along the thumbnail's bottom edge.
+        if (video.durationMs > 0 && video.positionMs > 0 &&
+            video.positionMs < video.durationMs - 2_000
+        ) {
+            val frac = video.positionMs.toFloat() / video.durationMs
+            Box(
+                Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp)
+                    .background(Color.White.copy(alpha = 0.35f)),
+            ) {
+                Box(
+                    Modifier.fillMaxWidth(frac).height(3.dp)
+                        .background(MaterialTheme.colorScheme.primary),
+                )
+            }
+        }
     }
 }
 
