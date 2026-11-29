@@ -1333,12 +1333,15 @@ private fun QueueSheet(
                 ) {
                     Row(
                         Modifier.fillMaxWidth()
-                            .background(
+                            .background(MaterialTheme.colorScheme.surface)
+                            .then(
                                 if (isCurrent) {
-                                    MaterialTheme.colorScheme.primary
-                                        .copy(alpha = 0.15f)
+                                    Modifier.background(
+                                        MaterialTheme.colorScheme.primary
+                                            .copy(alpha = 0.15f),
+                                    )
                                 } else {
-                                    MaterialTheme.colorScheme.surface
+                                    Modifier
                                 },
                             )
                             .then(

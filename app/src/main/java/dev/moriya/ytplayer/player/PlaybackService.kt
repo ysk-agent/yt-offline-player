@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
@@ -70,13 +71,13 @@ class PlaybackService : MediaSessionService() {
             val startIndex = prefs.getInt(KEY_QUEUE_INDEX, 0)
                 .coerceIn(0, savedIds.size - 1)
             Thread {
-                val startPos = runCatching {
+                val rows = runCatching {
                     runBlocking {
                         IndexDb.get(this@PlaybackService).videos().all()
-                            .firstOrNull { it.mediaId == savedIds[startIndex] }
-                            ?.positionMs ?: 0L
+                            .associateBy { it.mediaId }
                     }
-                }.getOrDefault(0L)
+                }.getOrDefault(emptyMap())
+                val startPos = rows[savedIds[startIndex]]?.positionMs ?: 0L
                 Handler(Looper.getMainLooper()).post {
                     if (player.mediaItemCount == 0) {
                         player.setMediaItems(
@@ -84,6 +85,12 @@ class PlaybackService : MediaSessionService() {
                                 MediaItem.Builder()
                                     .setMediaId(id.toString())
                                     .setUri(LibraryRepository.contentUri(id))
+                                    .setMediaMetadata(
+                                        MediaMetadata.Builder()
+                                            .setTitle(rows[id]?.title)
+                                            .setArtist(rows[id]?.channel)
+                                            .build()
+                                    )
                                     .build()
                             },
                             startIndex,
