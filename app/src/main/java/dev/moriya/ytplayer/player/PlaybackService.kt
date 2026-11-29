@@ -25,6 +25,13 @@ class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
 
+    /**
+     * Set while a per-channel remembered speed is being applied,
+     * so the parameters listener does not record the application
+     * itself as a fresh user choice.
+     */
+    private var applyingChannelSpeed = false
+
     override fun onCreate() {
         super.onCreate()
         val player = ExoPlayer.Builder(this).build()
@@ -34,7 +41,22 @@ class PlaybackService : MediaSessionService() {
         player.setPlaybackSpeed(prefs.getFloat(KEY_SPEED, 1.0f))
         player.addListener(object : Player.Listener {
             override fun onPlaybackParametersChanged(params: PlaybackParameters) {
-                prefs.edit().putFloat(KEY_SPEED, params.speed).apply()
+                if (applyingChannelSpeed) {
+                    // Applying a channel's remembered speed is not
+                    // a user choice: neither the global default nor
+                    // any channel memory moves.
+                    applyingChannelSpeed = false
+                    return
+                }
+                // A user-chosen speed (speed button, PiP action,
+                // long-press boost) updates the global default and
+                // becomes the current channel's memory (batch 3
+                // H3: speed is remembered per channel).
+                val edit = prefs.edit().putFloat(KEY_SPEED, params.speed)
+                currentChannel(player)?.let {
+                    edit.putFloat(channelKey(it), params.speed)
+                }
+                edit.apply()
             }
         })
         // The queue is explicit and physical (batch 3 H5): persist
@@ -60,6 +82,18 @@ class PlaybackService : MediaSessionService() {
                 reason: Int,
             ) {
                 persistQueue()
+                // Per-channel speed memory: a channel the user
+                // has set a speed on before starts at that speed;
+                // other channels keep whatever speed is current.
+                val channel = mediaItem?.mediaMetadata?.artist
+                    ?.toString()?.takeIf { it.isNotBlank() } ?: return
+                val saved = prefs.getFloat(channelKey(channel), Float.NaN)
+                if (!saved.isNaN() &&
+                    saved != player.playbackParameters.speed
+                ) {
+                    applyingChannelSpeed = true
+                    player.setPlaybackSpeed(saved)
+                }
             }
         })
         mediaSession = MediaSession.Builder(this, player).build()
@@ -128,5 +162,11 @@ class PlaybackService : MediaSessionService() {
         const val KEY_SPEED = "speed"
         const val KEY_QUEUE = "queue_ids"
         const val KEY_QUEUE_INDEX = "queue_index"
+
+        fun channelKey(channel: String) = "speed_ch:$channel"
+
+        fun currentChannel(player: Player): String? =
+            player.currentMediaItem?.mediaMetadata?.artist
+                ?.toString()?.takeIf { it.isNotBlank() }
     }
 }
