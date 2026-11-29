@@ -22,7 +22,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -54,6 +57,7 @@ fun LibraryScreen(
     onChannelChange: (String?) -> Unit,
     onVideoClick: (VideoEntity) -> Unit,
     modifier: Modifier = Modifier,
+    likedIds: Set<Long> = emptySet(),
 ) {
     val channel = selectedChannel
     val shown = videos
@@ -106,7 +110,9 @@ fun LibraryScreen(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 items(shown, key = { it.mediaId }) { video ->
-                    VideoRow(video) { onVideoClick(video) }
+                    VideoRow(video, liked = video.mediaId in likedIds) {
+                        onVideoClick(video)
+                    }
                 }
             }
         }
@@ -114,7 +120,7 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun VideoRow(video: VideoEntity, onClick: () -> Unit) {
+private fun VideoRow(video: VideoEntity, liked: Boolean = false, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth()
             .clickable(onClick = onClick)
@@ -144,12 +150,25 @@ private fun VideoRow(video: VideoEntity, onClick: () -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (video.positionMs > 5_000) {
-                Text(
-                    "途中まで再生",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+            if (video.positionMs > 5_000 || liked) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (video.positionMs > 5_000) {
+                        Text(
+                            "途中まで再生",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    if (liked) {
+                        if (video.positionMs > 5_000) Spacer(Modifier.width(8.dp))
+                        Icon(
+                            Icons.Filled.Favorite,
+                            contentDescription = "like",
+                            modifier = Modifier.size(13.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
             }
         }
     }

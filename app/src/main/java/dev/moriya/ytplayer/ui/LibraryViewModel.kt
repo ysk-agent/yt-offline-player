@@ -3,8 +3,11 @@ package dev.moriya.ytplayer.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import dev.moriya.ytplayer.data.IndexDb
 import dev.moriya.ytplayer.data.LibraryRepository
+import dev.moriya.ytplayer.data.SignalStore
 import dev.moriya.ytplayer.data.VideoEntity
+import dev.moriya.ytplayer.data.deriveLikedMediaIds
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -43,6 +46,28 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             if (channel == null) list else list.filter { it.channel == channel }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    // --- Explicit signals (docs/explicit-signals-events.md) ---
+
+    private val db = IndexDb.get(app)
+
+    val signalStore = SignalStore(db.signals(), appVersion(app))
+
+    /** mediaIds currently liked, derived from the append-only event log. */
+    val likedMediaIds: StateFlow<Set<Long>> = db.signals().observeAll()
+        .map { events -> deriveLikedMediaIds(events) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    fun setLiked(
+        video: VideoEntity,
+        positionMs: Long,
+        watchedFraction: Double,
+        liked: Boolean,
+    ) {
+        viewModelScope.launch {
+            signalStore.recordLike(video, positionMs, watchedFraction, if (liked) 1 else 0)
+        }
+    }
+
     fun refresh() {
         viewModelScope.launch { repository.refresh() }
     }
@@ -51,3 +76,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { repository.setPosition(mediaId, positionMs) }
     }
 }
+
+private fun appVersion(app: Application): String = runCatching {
+    app.packageManager.getPackageInfo(app.packageName, 0).versionName
+}.getOrNull() ?: "?"

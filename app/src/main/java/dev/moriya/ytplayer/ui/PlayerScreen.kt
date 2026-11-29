@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
@@ -111,6 +113,8 @@ fun PlayerScreen(
     audioOnly: Boolean,
     onAudioOnlyChange: (Boolean) -> Unit,
     onEnterPip: () -> Unit,
+    liked: Boolean,
+    onSetLiked: (Boolean, Long, Double) -> Unit,
     player: Player?,
     inPip: Boolean,
     onBack: () -> Unit,
@@ -615,6 +619,38 @@ fun PlayerScreen(
                                 style = MaterialTheme.typography.titleSmall,
                             )
                         }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = {
+                                onSetLiked(
+                                    !liked,
+                                    positionMs,
+                                    if (durationMs > 0) {
+                                        positionMs.toDouble() / durationMs
+                                    } else {
+                                        0.0
+                                    },
+                                )
+                            },
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Icon(
+                                if (liked) Icons.Filled.Favorite
+                                else Icons.Filled.FavoriteBorder,
+                                contentDescription = "like",
+                                tint = if (liked) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                        Text(
+                            if (liked) "like済み" else "like",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
                 if (audioOnly) {

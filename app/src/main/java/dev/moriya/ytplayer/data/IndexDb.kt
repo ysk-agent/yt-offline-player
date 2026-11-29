@@ -57,17 +57,35 @@ interface VideoDao {
     suspend fun setPosition(id: Long, pos: Long)
 }
 
-@Database(entities = [VideoEntity::class], version = 1, exportSchema = false)
+@Database(
+    entities = [VideoEntity::class, SignalEventEntity::class],
+    version = 2,
+    exportSchema = false,
+)
 abstract class IndexDb : RoomDatabase() {
     abstract fun videos(): VideoDao
+    abstract fun signals(): SignalEventDao
 
     companion object {
         @Volatile private var instance: IndexDb? = null
 
+        /** v2 adds the append-only explicit-signal event log. */
+        private val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `signal_events` (" +
+                        "`eventId` TEXT NOT NULL, `videoKey` TEXT NOT NULL, " +
+                        "`mediaId` INTEGER NOT NULL, `type` TEXT NOT NULL, " +
+                        "`payload` TEXT NOT NULL, `ts` INTEGER NOT NULL, " +
+                        "`appVersion` TEXT NOT NULL, PRIMARY KEY(`eventId`))"
+                )
+            }
+        }
+
         fun get(context: Context): IndexDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext, IndexDb::class.java, "index.db"
-            ).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2).build().also { instance = it }
         }
     }
 }
