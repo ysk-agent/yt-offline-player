@@ -35,14 +35,14 @@ jobs:
           fi
       - name: Unit tests
         run: ./gradlew testDebugUnitTest --stacktrace
-      - name: Build debug APK
+      - name: Build release APK (shrunk)
         env:
           SIGNING_STORE_PASS: ${{ secrets.SIGNING_STORE_PASS }}
           SIGNING_KEY_PASS: ${{ secrets.SIGNING_KEY_PASS }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
-        run: ./gradlew assembleDebug --stacktrace
+        run: ./gradlew assembleRelease --stacktrace
       - name: Rename APK to fixed name
-        run: cp app/build/outputs/apk/debug/app-debug.apk yt-player.apk
+        run: cp app/build/outputs/apk/release/app-release.apk yt-player.apk
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
