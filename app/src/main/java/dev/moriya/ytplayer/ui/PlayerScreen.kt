@@ -462,11 +462,17 @@ fun PlayerScreen(
             // Autoplay countdown: arm once the video is well into its
             // body, fire in the last moment, so the transition is
             // announced with time to cancel instead of an ambush.
+            // Near the end the loop polls faster: at 500 ms steps a
+            // 1.8x playback advances 900 ms of content per poll and
+            // can jump clear over the 700 ms fire window (observed
+            // on device: the countdown was skipped entirely).
+            var pollMs = 500L
             if (autoplayCountdown && !inPipLatest && countdownNextId == null) {
                 val idx = queueOrder.indexOf(currentId)
                 val dur = player.duration
                 val remain = if (dur > 0) dur - player.currentPosition else -1L
                 if (idx >= 0 && idx < queueOrder.size - 1 && player.isPlaying) {
+                    if (remain in 1..15_000) pollMs = 100L
                     if (remain > 5_000) countdownArmedFor = currentId
                     if (remain in 1..700 && countdownArmedFor == currentId &&
                         countdownSuppressedFor != currentId
@@ -477,7 +483,7 @@ fun PlayerScreen(
                     }
                 }
             }
-            delay(500)
+            delay(pollMs)
         }
     }
 
