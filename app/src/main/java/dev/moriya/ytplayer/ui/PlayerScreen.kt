@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -387,6 +388,83 @@ fun PlayerScreen(
         }
     }
 
+    @Composable
+    fun portraitControls() {
+        SeekBar(
+            positionMs = if (scrubbing) scrubPos.toLong() else positionMs,
+            durationMs = durationMs,
+            bufferedMs = bufferedMs,
+            onScrubChange = { target ->
+                scrubbing = true
+                scrubPos = target
+            },
+            onScrubFinished = { target ->
+                player.seekTo(target)
+                positionMs = target
+                scrubbing = false
+            },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+        )
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(
+                onClick = { player.seekToPreviousMediaItem() },
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(Icons.Filled.SkipPrevious, contentDescription = "前の動画")
+            }
+            IconButton(
+                onClick = { if (player.isPlaying) player.pause() else player.play() },
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(
+                    if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = if (isPlaying) "一時停止" else "再生",
+                )
+            }
+            IconButton(
+                onClick = { player.seekToNextMediaItem() },
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(Icons.Filled.SkipNext, contentDescription = "次の動画")
+            }
+            Text(
+                formatDuration(if (scrubbing) scrubPos.toLong() else positionMs),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { player.setPlaybackSpeed(nextRate(speed)) }) {
+                Text(
+                    "速度 ${formatRate(speed)}x",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+            }
+            IconButton(
+                onClick = { onAudioOnlyChange(!audioOnly) },
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(
+                    Icons.Filled.MusicNote,
+                    contentDescription = "音声のみ",
+                    tint = if (audioOnly) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                )
+            }
+            IconButton(
+                onClick = onEnterPip,
+                enabled = !audioOnly,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(Icons.Filled.PictureInPictureAlt, contentDescription = "PiP")
+            }
+        }
+    }
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
         if (maxWidth > maxHeight) {
             // Landscape: the video fills the screen and the controls are
@@ -428,22 +506,113 @@ fun PlayerScreen(
                 }
             }
         } else {
+            // Portrait: zones ordered by update frequency, slowest first
+            // (docs/vertical-player-ui.md). Zone 1 = stable context,
+            // zone 2 = the video below centre, zone 3 = seek + one row
+            // of controls at the bottom. The subtitle band belongs
+            // between zones 2 and 3 once a subtitle source exists.
+            val ordered = orderedQueue(directionDown)
+            val queueIndex = ordered.indexOfFirst { it.mediaId == currentId }
+            val nextUp = if (queueIndex >= 0) ordered.getOrNull(queueIndex + 1) else null
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars)) {
-                Row(Modifier.fillMaxWidth()) {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る")
+                Column(
+                    Modifier.fillMaxWidth().weight(1f).padding(horizontal = 16.dp),
+                ) {
+                    Row(Modifier.fillMaxWidth()) {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "戻る",
+                            )
+                        }
                     }
-                    Column(Modifier.padding(top = 8.dp)) {
+                    Text(
+                        current.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 3,
+                    )
+                    val metaLine = listOfNotNull(
+                        current.channel,
+                        current.uploadDate?.let { d ->
+                            if (d.length == 8) {
+                                "${d.substring(0, 4)}/${d.substring(4, 6)}/${d.substring(6, 8)}"
+                            } else {
+                                d
+                            }
+                        },
+                        if (durationMs > 0) formatDuration(durationMs) else null,
+                    ).joinToString(" · ")
+                    if (metaLine.isNotEmpty()) {
                         Text(
-                            current.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
+                            metaLine,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp),
                         )
-                        current.channel?.let {
+                    }
+                    Spacer(Modifier.height(20.dp))
+                    // Whole-video position map.
+                    val mapFrac = if (durationMs > 0) {
+                        (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    Box(
+                        Modifier.fillMaxWidth().height(6.dp)
+                            .background(
+                                MaterialTheme.colorScheme.surfaceVariant,
+                                RoundedCornerShape(3.dp),
+                            ),
+                    ) {
+                        Box(
+                            Modifier.fillMaxWidth(mapFrac).height(6.dp)
+                                .background(
+                                    MaterialTheme.colorScheme.primary,
+                                    RoundedCornerShape(3.dp),
+                                ),
+                        )
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            if (durationMs > 0) {
+                                "-${formatDuration((durationMs - positionMs).coerceAtLeast(0))}" +
+                                    " / ${formatDuration(durationMs)}"
+                            } else {
+                                ""
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (queueIndex >= 0) {
                             Text(
-                                it,
+                                "${queueIndex + 1} / ${ordered.size}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "次: ${nextUp?.title ?: "（なし）"}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = {
+                            val next = !directionDown
+                            onDirectionChange(next)
+                            loadQueue(player, current, next, player.currentPosition)
+                        }) {
+                            Text(
+                                if (directionDown) "下方向" else "上方向",
+                                style = MaterialTheme.typography.titleSmall,
                             )
                         }
                     }
@@ -457,13 +626,7 @@ fun PlayerScreen(
                             .then(sourceRectModifier),
                     )
                 }
-                controls()
-                Text(
-                    "戻る・ホーム・画面消灯でも再生は続きます（バックグラウンド再生）",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(16.dp, 8.dp),
-                )
+                portraitControls()
             }
         }
     }

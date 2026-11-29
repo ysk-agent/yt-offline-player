@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>縦持ちプレイヤー — 訂正後レイアウト（サンプル）</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #222; font-family: sans-serif; display: flex; gap: 24px;
+         justify-content: center; align-items: flex-start; padding: 24px; color: #F5F5F7; }
+  .phone { width: 390px; height: 844px; background: #0B0B10; border: 2px solid #444;
+           border-radius: 28px; overflow: hidden; display: flex; flex-direction: column; flex: none; }
+  .zone-label { font-size: 10px; letter-spacing: .12em; color: #8a8a96; padding: 6px 14px 0; }
+  /* Zone 1: stable context, ~45% */
+  .context { height: 45%; padding: 10px 16px 12px; display: flex; flex-direction: column; }
+  .context h1 { font-size: 17px; line-height: 1.4; font-weight: 600; }
+  .context .channel { font-size: 13px; color: #B9B9C4; margin-top: 4px; }
+  .context .meta { font-size: 12px; color: #8a8a96; margin-top: 2px; }
+  .chapters { margin-top: 18px; display: flex; flex-direction: column; gap: 0; flex: 1; }
+  .ch { display: flex; gap: 10px; align-items: baseline; padding: 9px 2px;
+        border-bottom: 1px solid #17171F; font-size: 13px; }
+  .ch .t { color: #B9B9C4; font-variant-numeric: tabular-nums; flex: none; width: 44px; }
+  .ch.now { color: #fff; }
+  .ch.now .t { color: #7fb3ff; }
+  .ch .dot { width: 8px; height: 8px; border-radius: 50%; background: #333; flex: none;
+            align-self: center; }
+  .ch.now .dot { background: #7fb3ff; }
+  .posmap { margin-top: 12px; }
+  .posmap .bar { height: 4px; border-radius: 2px; background: #2a2a33; }
+  .posmap .bar i { display: block; height: 100%; width: 38%; border-radius: 2px; background: #7fb3ff; }
+  .posmap .lbl { display: flex; justify-content: space-between; font-size: 11px;
+                 color: #8a8a96; margin-top: 5px; }
+  /* Zone 2: video below centre, 16:9 at full width = ~26% */
+  .video { height: 26%; background: #000; position: relative; flex: none;
+           display: flex; align-items: center; justify-content: center; }
+  .video .frame { font-size: 13px; color: #666; text-align: center; line-height: 1.8; }
+  .video .live { position: absolute; right: 10px; bottom: 8px; font-size: 11px; color: #999; }
+  /* Zone 3: subtitles + controls, ~29% */
+  .bottom { height: 29%; background: #17171F; padding: 12px 16px 18px;
+            display: flex; flex-direction: column; }
+  .subs { font-size: 15px; line-height: 1.6; min-height: 48px; }
+  .subs .dim { color: #B9B9C4; }
+  .seek { height: 4px; border-radius: 2px; background: #2a2a33; margin-top: 12px; position: relative; }
+  .seek i { position: absolute; left: 0; top: 0; height: 100%; width: 38%;
+            border-radius: 2px; background: #7fb3ff; }
+  .seek b { position: absolute; left: 38%; top: 50%; width: 12px; height: 12px;
+            border-radius: 50%; background: #7fb3ff; transform: translate(-50%, -50%); }
+  .controls { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; }
+  .controls .grp { display: flex; align-items: center; gap: 4px; }
+  .controls button { background: none; border: none; color: #F5F5F7; font-size: 20px;
+                     width: 40px; height: 40px; cursor: pointer; }
+  .controls .time { font-size: 12px; color: #B9B9C4; font-variant-numeric: tabular-nums; }
+  .controls .speed { font-size: 13px; color: #F5F5F7; background: #2a2a33;
+                     border-radius: 6px; padding: 5px 8px; }
+  .note { max-width: 340px; font-size: 13px; line-height: 1.7; color: #ccc; padding-top: 8px; }
+  .note h2 { font-size: 14px; color: #fff; margin-bottom: 8px; }
+  .note li { margin: 0 0 8px 18px; }
+  .note code { color: #9ecbff; }
+</style>
+</head>
+<body>
+  <div class="phone">
+    <div class="zone-label">1 · 安定した文脈 — 約45%（上・中央より上）</div>
+    <section class="context">
+      <h1>サンプル動画のタイトル — 横長動画を縦持ちで見る</h1>
+      <div class="channel">サンプルチャンネル</div>
+      <div class="meta">2026-11-29 · 10:12 · キュー 3 / 12</div>
+      <div class="chapters">
+        <div class="ch"><span class="t">0:00</span><span class="dot"></span>はじめに — なぜ上部配置が気持ち悪いのか</div>
+        <div class="ch now"><span class="t">2:41</span><span class="dot"></span>更新頻度の勾配 — 下へ流れる時間</div>
+        <div class="ch"><span class="t">5:03</span><span class="dot"></span>字幕と操作を最下部に置く理由</div>
+        <div class="ch"><span class="t">7:20</span><span class="dot"></span>まとめ</div>
+      </div>
+      <div class="posmap">
+        <div class="bar"><i></i></div>
+        <div class="lbl"><span>2:41 / 10:12</span><span>チャプター 2 / 4</span></div>
+      </div>
+    </section>
+    <div class="zone-label">2 · 動画 — 約26%（中央より下）</div>
+    <section class="video">
+      <div class="frame">16:9 動画<br>（画面幅いっぱい）</div>
+      <div class="live">▶ 再生中</div>
+    </section>
+    <div class="zone-label">3 · 字幕 + 操作 — 約29%（最下部）</div>
+    <section class="bottom">
+      <div class="subs">頻繁に更新されるものは、<br><span class="dim">画面の中央より下に来ることをユーザーは期待する。</span></div>
+      <div class="seek"><i></i><b></b></div>
+      <div class="controls">
+        <div class="grp">
+          <button aria-label="前へ">⏮</button>
+          <button aria-label="再生">⏸</button>
+          <button aria-label="次へ">⏭</button>
+          <span class="time">2:41 / 10:12</span>
+        </div>
+        <div class="grp">
+          <span class="speed">1.5x</span>
+          <button aria-label="音声のみ">♪</button>
+          <button aria-label="PiP">⧉</button>
+        </div>
+      </div>
+    </section>
+  </div>
+  <aside class="note">
+    <h2>このサンプルの読み方</h2>
+    <ul>
+      <li>上から下へ、更新頻度の遅いものから速いものへ並んでいます。動画は一番上の「見出しの場所」ではなく、中央より下にあります。</li>
+      <li>チャット・コメント・おすすめはありません。プレイヤーは1本の動画のための閉じた道具です。</li>
+      <li>チャプターと字幕はダミーです。現行の YT Player にはチャプター情報も字幕ソースもまだ無いので、その2つはデータ側の作業が別途必要です（仕様書 <code>vertical-player-ui.md</code> の「Honest gaps」参照）。</li>
+      <li>操作は1行に集約し、説明文は削除しています。PiP の仕様は v0.1.4 のままです。</li>
+    </ul>
+  </aside>
+</body>
+</html>
