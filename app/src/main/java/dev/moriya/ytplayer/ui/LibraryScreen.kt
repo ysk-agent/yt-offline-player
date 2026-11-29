@@ -27,8 +27,10 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,24 +60,51 @@ fun LibraryScreen(
     onVideoClick: (VideoEntity) -> Unit,
     modifier: Modifier = Modifier,
     likedIds: Set<Long> = emptySet(),
+    tags: List<String> = emptyList(),
+    selectedTag: String? = null,
+    onTagChange: (String?) -> Unit = {},
+    query: String = "",
+    onQueryChange: (String) -> Unit = {},
+    onPlayRandom: () -> Unit = {},
 ) {
     val channel = selectedChannel
     val shown = videos
 
     Column(modifier.fillMaxSize()) {
-        Text(
-            "YT Player",
-            style = MaterialTheme.typography.titleLarge.copy(
-                fontSize = 19.sp, fontWeight = FontWeight.Bold,
-            ),
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.padding(start = 16.dp, top = 18.dp, bottom = 4.dp),
-        )
+        Row(
+            Modifier.fillMaxWidth().padding(end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "YT Player",
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = 19.sp, fontWeight = FontWeight.Bold,
+                ),
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.padding(start = 16.dp, top = 18.dp, bottom = 4.dp),
+            )
+            Spacer(Modifier.weight(1f))
+            TextButton(
+                onClick = onPlayRandom,
+                enabled = videos.isNotEmpty(),
+                modifier = Modifier.padding(top = 14.dp),
+            ) {
+                Text("ランダム再生")
+            }
+        }
         Text(
             "${videos.size} 本の動画",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
+        )
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            placeholder = { Text("タイトル・チャンネルで検索") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
         )
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -96,10 +125,36 @@ fun LibraryScreen(
                 )
             }
         }
+        if (tags.isNotEmpty()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 6.dp),
+            ) {
+                item {
+                    FilterChip(
+                        selected = selectedTag == null,
+                        onClick = { onTagChange(null) },
+                        label = { Text("タグ: すべて") },
+                    )
+                }
+                items(tags) { tag ->
+                    FilterChip(
+                        selected = selectedTag == tag,
+                        onClick = { onTagChange(tag) },
+                        label = { Text(tag, maxLines = 1) },
+                    )
+                }
+            }
+        }
         if (shown.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    "Movies/YT Offline に動画がありません",
+                    if (channel == null && selectedTag == null && query.isBlank()) {
+                        "Movies/YT Offline に動画がありません"
+                    } else {
+                        "条件に合う動画がありません"
+                    },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                 )

@@ -10,6 +10,7 @@ import dev.moriya.ytplayer.data.SignalStore
 import dev.moriya.ytplayer.data.Tagger
 import dev.moriya.ytplayer.data.VideoEntity
 import dev.moriya.ytplayer.data.deriveLikedMediaIds
+import dev.moriya.ytplayer.data.deriveTags
 import dev.moriya.ytplayer.data.videoKeyOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -43,11 +44,19 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         _selectedChannel.value = channel
     }
 
-    /** The visible list (sorted, channel-filtered): also the play queue. */
-    val queue: StateFlow<List<VideoEntity>> =
-        combine(videos, selectedChannel) { list, channel ->
-            if (channel == null) list else list.filter { it.channel == channel }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    private val _query = MutableStateFlow("")
+    val query: StateFlow<String> = _query
+
+    fun setQuery(q: String) {
+        _query.value = q
+    }
+
+    private val _selectedTag = MutableStateFlow<String?>(null)
+    val selectedTag: StateFlow<String?> = _selectedTag
+
+    fun setTag(tag: String?) {
+        _selectedTag.value = tag
+    }
 
     // --- Explicit signals (docs/explicit-signals-events.md) ---
 
@@ -74,6 +83,48 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     /** The whole event log; per-video state is derived from it in the UI. */
     val signalEvents: StateFlow<List<SignalEventEntity>> = db.signals().observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Active tags per mediaId, derived from the event log. */
+    val videoTags: StateFlow<Map<Long, Set<String>>> =
+        combine(videos, signalEvents) { list, events ->
+            val byKey = events.groupBy { it.videoKey }
+            list.associate { v ->
+                v.mediaId to deriveTags(
+                    byKey[videoKeyOf(v)].orEmpty(),
+                    Tagger.AUTO_THRESHOLD,
+                    Tagger.MODEL,
+                ).active.toSet()
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    /** Every tag present in the library, most used first. */
+    val allTags: StateFlow<List<String>> = videoTags
+        .map { m ->
+            m.values.flatten().groupingBy { it }.eachCount()
+                .entries
+                .sortedWith(
+                    compareByDescending<Map.Entry<String, Int>> { it.value }
+                        .thenBy { it.key }
+                )
+                .map { it.key }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /**
+     * The visible list (sorted; channel + tag + text filtered):
+     * also the play queue.
+     */
+    val queue: StateFlow<List<VideoEntity>> =
+        combine(videos, selectedChannel, selectedTag, query, videoTags) {
+                list, channel, tag, q, tags ->
+            list.filter { v ->
+                (channel == null || v.channel == channel) &&
+                    (tag == null || tag in tags[v.mediaId].orEmpty()) &&
+                    (q.isBlank() ||
+                        v.title.contains(q, ignoreCase = true) ||
+                        v.channel?.contains(q, ignoreCase = true) == true)
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /**
      * Generate and record the tag candidates for a video the first

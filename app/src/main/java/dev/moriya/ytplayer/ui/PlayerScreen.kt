@@ -83,6 +83,11 @@ fun nextRate(current: Float): Float =
 fun formatRate(rate: Float): String =
     if (rate == rate.toLong().toFloat()) rate.toLong().toString() else rate.toString()
 
+/** Wall-clock time of day, for the projected end-of-playback. */
+private fun formatClock(epochMs: Long): String =
+    java.text.SimpleDateFormat("H:mm", java.util.Locale.US)
+        .format(java.util.Date(epochMs))
+
 private fun mediaItemFor(entity: VideoEntity): MediaItem = MediaItem.Builder()
     .setMediaId(entity.mediaId.toString())
     .setUri(LibraryRepository.contentUri(entity.mediaId))
@@ -118,6 +123,7 @@ fun PlayerScreen(
     onAudioOnlyChange: (Boolean) -> Unit,
     onEnterPip: () -> Unit,
     liked: Boolean,
+    likedCount: Int,
     onSetLiked: (Boolean, Long, Double) -> Unit,
     events: List<dev.moriya.ytplayer.data.SignalEventEntity>,
     onEnsureCandidates: (VideoEntity) -> Unit,
@@ -612,8 +618,20 @@ fun PlayerScreen(
                     ) {
                         Text(
                             if (durationMs > 0) {
-                                "-${formatDuration((durationMs - positionMs).coerceAtLeast(0))}" +
+                                val remainMs =
+                                    (durationMs - positionMs).coerceAtLeast(0)
+                                val base = "-${formatDuration(remainMs)}" +
                                     " / ${formatDuration(durationMs)}"
+                                if (isPlaying && speed > 0f) {
+                                    // Projected end of playback: stable
+                                    // while playing, moves only on
+                                    // pause / seek / speed change.
+                                    val endsAt = System.currentTimeMillis() +
+                                        (remainMs / speed).toLong()
+                                    base + " · 終了 " + formatClock(endsAt)
+                                } else {
+                                    base
+                                }
                             } else {
                                 ""
                             },
@@ -680,7 +698,7 @@ fun PlayerScreen(
                             )
                         }
                         Text(
-                            if (liked) "like済み" else "like",
+                            if (liked) "like済み · 全体で ${likedCount} 件" else "like",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

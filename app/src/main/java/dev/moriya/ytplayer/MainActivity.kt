@@ -333,6 +333,9 @@ private fun AppRoot(
     val channel by viewModel.selectedChannel.collectAsState()
     val likedIds by viewModel.likedMediaIds.collectAsState()
     val signalEvents by viewModel.signalEvents.collectAsState()
+    val query by viewModel.query.collectAsState()
+    val selectedTag by viewModel.selectedTag.collectAsState()
+    val allTags by viewModel.allTags.collectAsState()
     var selected by remember { mutableStateOf<VideoEntity?>(null) }
     var pipVideo by remember { mutableStateOf<VideoEntity?>(null) }
     var directionDown by remember { mutableStateOf(true) }
@@ -365,6 +368,17 @@ private fun AppRoot(
                 },
                 modifier = Modifier.weight(1f),
                 likedIds = likedIds,
+                tags = allTags,
+                selectedTag = selectedTag,
+                onTagChange = { viewModel.setTag(it) },
+                query = query,
+                onQueryChange = { viewModel.setQuery(it) },
+                onPlayRandom = {
+                    queue.randomOrNull()?.let { entity ->
+                        pipVideo = null
+                        selected = entity
+                    }
+                },
             )
             NowPlayingBar(
                 player = player,
@@ -382,6 +396,7 @@ private fun AppRoot(
             onAudioOnlyChange = onAudioOnlyChange,
             onEnterPip = onEnterPip,
             liked = current.mediaId in likedIds,
+            likedCount = likedIds.size,
             onSetLiked = { value, pos, frac ->
                 viewModel.setLiked(current, pos, frac, value)
             },
