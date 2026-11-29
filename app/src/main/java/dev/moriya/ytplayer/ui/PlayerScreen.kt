@@ -4,8 +4,10 @@ import android.graphics.Rect
 import android.view.ViewGroup
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -21,9 +23,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MusicNote
@@ -115,6 +119,12 @@ fun PlayerScreen(
     onEnterPip: () -> Unit,
     liked: Boolean,
     onSetLiked: (Boolean, Long, Double) -> Unit,
+    events: List<dev.moriya.ytplayer.data.SignalEventEntity>,
+    onEnsureCandidates: (VideoEntity) -> Unit,
+    onSelectTag: (VideoEntity, String, Int, String?) -> Unit,
+    onAddFreeTag: (VideoEntity, String) -> Unit,
+    onRemoveAutoTag: (VideoEntity, String) -> Unit,
+    onRemoveManualTag: (VideoEntity, String) -> Unit,
     player: Player?,
     inPip: Boolean,
     onBack: () -> Unit,
@@ -159,6 +169,12 @@ fun PlayerScreen(
             .build()
     }
 
+    // Tag candidates are generated (and recorded as presented) the
+    // first time a video is opened.
+    LaunchedEffect(currentId) {
+        onEnsureCandidates(current)
+    }
+
     if (player == null) {
         Text("プレイヤーに接続しています…", modifier = Modifier.padding(16.dp))
         return
@@ -171,6 +187,20 @@ fun PlayerScreen(
     var speed by remember { mutableFloatStateOf(player.playbackParameters.speed) }
     var scrubbing by remember { mutableStateOf(false) }
     var scrubPos by remember { mutableFloatStateOf(0f) }
+    var showTagSheet by remember { mutableStateOf(false) }
+
+    // Tag state for the video on screen, derived from the event log.
+    val videoEvents = events.filter {
+        it.videoKey == dev.moriya.ytplayer.data.videoKeyOf(current)
+    }
+    val tagState = dev.moriya.ytplayer.data.deriveTags(
+        videoEvents,
+        dev.moriya.ytplayer.data.Tagger.AUTO_THRESHOLD,
+        dev.moriya.ytplayer.data.Tagger.MODEL,
+    )
+    val presentedId = videoEvents.lastOrNull {
+        it.type == "candidates_presented"
+    }?.eventId
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -620,7 +650,10 @@ fun PlayerScreen(
                             )
                         }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         IconButton(
                             onClick = {
                                 onSetLiked(
@@ -651,6 +684,24 @@ fun PlayerScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = { showTagSheet = true }) {
+                            Text("タグ編集", style = MaterialTheme.typography.titleSmall)
+                        }
+                    }
+                    if (tagState.active.isNotEmpty()) {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            tagState.manual.forEach { tag ->
+                                TagChipView(tag = tag, auto = false)
+                            }
+                            tagState.auto.forEach { tag ->
+                                TagChipView(tag = tag, auto = true)
+                            }
+                        }
                     }
                 }
                 if (audioOnly) {
@@ -663,6 +714,187 @@ fun PlayerScreen(
                     )
                 }
                 portraitControls()
+            }
+        }
+    }
+
+    if (showTagSheet) {
+        TagSheet(
+            tagState = tagState,
+            onSelectCandidate = { tag, rank ->
+                onSelectTag(current, tag, rank, presentedId)
+            },
+            onAddFreeTag = { tag -> onAddFreeTag(current, tag) },
+            onRemoveAutoTag = { tag -> onRemoveAutoTag(current, tag) },
+            onRemoveManualTag = { tag -> onRemoveManualTag(current, tag) },
+            onDismiss = { showTagSheet = false },
+        )
+    }
+}
+
+@Composable
+private fun TagChipView(
+    tag: String,
+    auto: Boolean,
+    onRemove: (() -> Unit)? = null,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (auto) {
+            Color.Transparent
+        } else {
+            MaterialTheme.colorScheme.primaryContainer
+        },
+        border = if (auto) {
+            androidx.compose.foundation.BorderStroke(
+                1.dp, MaterialTheme.colorScheme.outline,
+            )
+        } else {
+            null
+        },
+    ) {
+        Row(
+            Modifier.padding(start = 8.dp, end = if (onRemove != null) 2.dp else 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                tag,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (auto) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                },
+            )
+            if (auto) {
+                Text(
+                    " 自動",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (onRemove != null) {
+                IconButton(onClick = onRemove, modifier = Modifier.size(22.dp)) {
+                    Icon(
+                        Icons.Filled.Close,
+                        contentDescription = "外す",
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun TagSheet(
+    tagState: dev.moriya.ytplayer.data.DerivedTags,
+    onSelectCandidate: (String, Int) -> Unit,
+    onAddFreeTag: (String) -> Unit,
+    onRemoveAutoTag: (String) -> Unit,
+    onRemoveManualTag: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = androidx.compose.material3.rememberModalBottomSheetState()
+    var freeText by remember { mutableStateOf("") }
+    androidx.compose.material3.ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                .padding(bottom = 40.dp),
+        ) {
+            Text("タグ", style = MaterialTheme.typography.titleMedium)
+            if (tagState.active.isEmpty()) {
+                Text(
+                    "まだタグがありません",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            } else {
+                Column(
+                    Modifier.padding(top = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    tagState.manual.forEach { tag ->
+                        TagChipView(tag = tag, auto = false) {
+                            onRemoveManualTag(tag)
+                        }
+                    }
+                    tagState.auto.forEach { tag ->
+                        TagChipView(tag = tag, auto = true) {
+                            onRemoveAutoTag(tag)
+                        }
+                    }
+                }
+            }
+            val offered = tagState.candidates.filter {
+                it.tag !in tagState.active && it.tag !in tagState.removed
+            }
+            if (offered.isNotEmpty()) {
+                Text(
+                    "候補",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.padding(top = 18.dp, bottom = 6.dp),
+                )
+                Row(
+                    Modifier.fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    offered.forEach { c ->
+                        val rank = tagState.candidates.indexOfFirst {
+                            it.tag == c.tag
+                        } + 1
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.clickable {
+                                onSelectCandidate(c.tag, rank)
+                            },
+                        ) {
+                            Text(
+                                "${c.tag} ${(c.score * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(
+                                    horizontal = 8.dp, vertical = 4.dp,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                androidx.compose.material3.OutlinedTextField(
+                    value = freeText,
+                    onValueChange = { freeText = it },
+                    label = { Text("自由入力") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = {
+                    val t = freeText.trim()
+                    if (t.isNotEmpty()) {
+                        onAddFreeTag(t)
+                        freeText = ""
+                    }
+                }) {
+                    Text("追加")
+                }
+            }
+            if (tagState.removed.isNotEmpty()) {
+                Text(
+                    "解除した自動タグ: ${tagState.removed.joinToString("、")}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
             }
         }
     }

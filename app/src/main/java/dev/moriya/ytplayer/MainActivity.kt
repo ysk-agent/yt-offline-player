@@ -332,6 +332,7 @@ private fun AppRoot(
     val queue by viewModel.queue.collectAsState()
     val channel by viewModel.selectedChannel.collectAsState()
     val likedIds by viewModel.likedMediaIds.collectAsState()
+    val signalEvents by viewModel.signalEvents.collectAsState()
     var selected by remember { mutableStateOf<VideoEntity?>(null) }
     var pipVideo by remember { mutableStateOf<VideoEntity?>(null) }
     var directionDown by remember { mutableStateOf(true) }
@@ -383,6 +384,16 @@ private fun AppRoot(
             liked = current.mediaId in likedIds,
             onSetLiked = { value, pos, frac ->
                 viewModel.setLiked(current, pos, frac, value)
+            },
+            events = signalEvents,
+            onEnsureCandidates = { entity -> viewModel.ensureCandidates(entity) },
+            onSelectTag = { entity, tag, rank, presentedId ->
+                viewModel.selectTag(entity, tag, rank, presentedId)
+            },
+            onAddFreeTag = { entity, tag -> viewModel.addFreeTag(entity, tag) },
+            onRemoveAutoTag = { entity, tag -> viewModel.removeAutoTag(entity, tag) },
+            onRemoveManualTag = { entity, tag ->
+                viewModel.removeManualTag(entity, tag)
             },
             player = player,
             inPip = inPip,

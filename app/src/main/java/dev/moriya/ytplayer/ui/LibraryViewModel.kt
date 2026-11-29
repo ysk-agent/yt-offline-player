@@ -5,9 +5,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.moriya.ytplayer.data.IndexDb
 import dev.moriya.ytplayer.data.LibraryRepository
+import dev.moriya.ytplayer.data.SignalEventEntity
 import dev.moriya.ytplayer.data.SignalStore
+import dev.moriya.ytplayer.data.Tagger
 import dev.moriya.ytplayer.data.VideoEntity
 import dev.moriya.ytplayer.data.deriveLikedMediaIds
+import dev.moriya.ytplayer.data.videoKeyOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -65,6 +68,51 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     ) {
         viewModelScope.launch {
             signalStore.recordLike(video, positionMs, watchedFraction, if (liked) 1 else 0)
+        }
+    }
+
+    /** The whole event log; per-video state is derived from it in the UI. */
+    val signalEvents: StateFlow<List<SignalEventEntity>> = db.signals().observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /**
+     * Generate and record the tag candidates for a video the first
+     * time it is opened (a candidates_presented event anchors the
+     * auto tags and every later pick's rank).
+     */
+    fun ensureCandidates(video: VideoEntity) {
+        viewModelScope.launch {
+            val existing = db.signals().forVideo(videoKeyOf(video))
+            if (existing.none { it.type == "candidates_presented" }) {
+                val candidates = Tagger.candidatesFor(video)
+                if (candidates.isNotEmpty()) {
+                    signalStore.recordCandidatesPresented(video, Tagger.MODEL, candidates)
+                }
+            }
+        }
+    }
+
+    fun selectTag(video: VideoEntity, tag: String, rank: Int, presentedEventId: String?) {
+        viewModelScope.launch {
+            signalStore.recordTagSelected(video, tag, rank, presentedEventId)
+        }
+    }
+
+    fun addFreeTag(video: VideoEntity, tag: String) {
+        viewModelScope.launch {
+            signalStore.recordTagSelected(video, tag, null, null)
+        }
+    }
+
+    fun removeAutoTag(video: VideoEntity, tag: String) {
+        viewModelScope.launch {
+            signalStore.recordAutoTagRemoved(video, tag, Tagger.MODEL)
+        }
+    }
+
+    fun removeManualTag(video: VideoEntity, tag: String) {
+        viewModelScope.launch {
+            signalStore.recordTagRemoved(video, tag)
         }
     }
 

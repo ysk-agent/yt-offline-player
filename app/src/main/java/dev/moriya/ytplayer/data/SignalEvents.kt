@@ -47,11 +47,14 @@ interface SignalEventDao {
     suspend fun forVideo(key: String): List<SignalEventEntity>
 }
 
+/** The event log's key for a video: its YouTube id, else "media:<mediaId>". */
+fun videoKeyOf(v: VideoEntity): String = v.videoId ?: "media:${v.mediaId}"
+
 class SignalStore(
     private val dao: SignalEventDao,
     private val appVersion: String,
 ) {
-    fun videoKeyOf(v: VideoEntity): String = v.videoId ?: "media:${v.mediaId}"
+    fun videoKeyOf(v: VideoEntity): String = dev.moriya.ytplayer.data.videoKeyOf(v)
 
     private suspend fun append(
         v: VideoEntity,
@@ -134,6 +137,15 @@ class SignalStore(
             JSONObject().put("tag", tag).put("auto_model", autoModel),
         )
     }
+
+    /**
+     * Removing a manually selected tag. (The draft defines the
+     * removal event for auto tags; this is its manual counterpart,
+     * added so a manual pick can be undone without rewriting history.)
+     */
+    suspend fun recordTagRemoved(v: VideoEntity, tag: String) {
+        append(v, "tag_removed", JSONObject().put("tag", tag))
+    }
 }
 
 /** One tag candidate from the tagger, before presentation ranking. */
@@ -167,13 +179,16 @@ fun deriveTags(
     val manual = LinkedHashSet<String>()
     var latestCandidates: List<TagCandidate> = emptyList()
     var latestModel: String? = null
-    for (e in events) {
+    for (e in events.sortedBy { it.ts }) {
         when (e.type) {
             "auto_tag_removed" -> runCatching {
                 removed += JSONObject(e.payload).getString("tag")
             }
             "tag_selected" -> runCatching {
                 manual += JSONObject(e.payload).getString("tag")
+            }
+            "tag_removed" -> runCatching {
+                manual -= JSONObject(e.payload).getString("tag")
             }
             "candidates_presented" -> runCatching {
                 val p = JSONObject(e.payload)
