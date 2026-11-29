@@ -41,12 +41,13 @@ fun LibraryScreen(
     videos: List<VideoEntity>,
     channels: List<String>,
     onVideoClick: (VideoEntity) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var selectedChannel by remember { mutableStateOf<String?>(null) }
     val shown = remember(videos, selectedChannel) {
         if (selectedChannel == null) videos else videos.filter { it.channel == selectedChannel }
     }
-    Column(Modifier.fillMaxSize()) {
+    Column(modifier.fillMaxSize()) {
         Text(
             "YT Player",
             style = MaterialTheme.typography.headlineSmall,
