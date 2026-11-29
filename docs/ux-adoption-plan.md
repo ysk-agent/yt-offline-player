@@ -190,3 +190,13 @@ v0.1.5 zone geometry.
   second of a video (armed only after the video is well into
   its body; 今すぐ再生 / キャンセル), with the toggle on the
   sheet's header, persisted, default on.
+- v0.2.2 shipped candidate 3, per-channel speed memory
+  (batch 3 H3). The playback service owns it: a user-chosen
+  speed (speed button, PiP action, long-press boost) is
+  recorded globally and under the current channel; on a
+  media-item transition a channel with a memory starts at
+  its remembered speed, applied without recording (the
+  application is not a user choice). Channels without a
+  memory keep the current speed. The long-press boost
+  layers on top as before — its restore returns to the
+  channel's speed.
