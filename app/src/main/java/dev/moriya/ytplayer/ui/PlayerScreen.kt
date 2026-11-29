@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -1142,6 +1143,7 @@ private fun GestureOverlay(
     onSlideEnd: (commit: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     Box(
         modifier.pointerInput(Unit) {
             var lastTapUptime = 0L
@@ -1151,9 +1153,8 @@ private fun GestureOverlay(
                 var mode = 0 // 0 undecided, 1 slide-seek, 2 dead (vertical)
                 var boostFired = false
                 var released = false
-                var cancelled = false
                 var upUptime = 0L
-                val boostJob = launch {
+                val boostJob = scope.launch {
                     delay(350)
                     if (mode == 0) {
                         boostFired = true
@@ -1164,10 +1165,6 @@ private fun GestureOverlay(
                     val event = awaitPointerEvent()
                     val change = event.changes.firstOrNull { it.id == down.id }
                         ?: break
-                    if (change.isCanceled) {
-                        cancelled = true
-                        break
-                    }
                     val dx = change.position.x - down.position.x
                     val dy = change.position.y - down.position.y
                     if (mode == 0 &&
@@ -1194,8 +1191,8 @@ private fun GestureOverlay(
                 boostJob.cancel()
                 if (boostFired) onBoostChange(false)
                 when {
-                    mode == 1 -> onSlideEnd(released && !cancelled)
-                    mode == 2 || cancelled -> Unit
+                    mode == 1 -> onSlideEnd(released)
+                    mode == 2 -> Unit
                     released && upUptime - down.uptimeMillis <= 300 -> {
                         if (pendingTap?.isActive == true &&
                             upUptime - lastTapUptime <= 300
@@ -1211,7 +1208,7 @@ private fun GestureOverlay(
                             }
                         } else {
                             lastTapUptime = upUptime
-                            pendingTap = launch {
+                            pendingTap = scope.launch {
                                 delay(300)
                                 onTap()
                             }
