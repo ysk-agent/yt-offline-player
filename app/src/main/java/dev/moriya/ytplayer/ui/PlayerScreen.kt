@@ -156,6 +156,7 @@ fun PlayerScreen(
     inPip: Boolean,
     onBack: () -> Unit,
     onSavePosition: (Long, Long) -> Unit,
+    onMarkWatched: (Long) -> Unit,
     onPipContextChanged: (Boolean, Int, Int) -> Unit,
     onSourceRectChanged: (Rect) -> Unit,
 ) {
@@ -345,10 +346,13 @@ fun PlayerScreen(
                 if (!playing && player.currentMediaItem?.mediaId == currentId.toString()) {
                     val pos = player.currentPosition
                     val dur = player.duration
-                    onSavePosition(
-                        currentId,
-                        if (dur > 0 && pos >= dur - 2_000) 0 else pos,
-                    )
+                    if (dur > 0 && pos >= dur - 2_000) {
+                        // Paused within the last 2 s: counts as finished.
+                        onSavePosition(currentId, 0)
+                        onMarkWatched(currentId)
+                    } else {
+                        onSavePosition(currentId, pos)
+                    }
                 }
             }
 
@@ -364,6 +368,7 @@ fun PlayerScreen(
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                     // The previous video played to its end.
                     onSavePosition(currentId, 0)
+                    onMarkWatched(currentId)
                 }
                 currentId = newId
                 // Resume the newly started video where it left off.
@@ -375,7 +380,10 @@ fun PlayerScreen(
             }
 
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_ENDED) onSavePosition(currentId, 0)
+                if (state == Player.STATE_ENDED) {
+                    onSavePosition(currentId, 0)
+                    onMarkWatched(currentId)
+                }
             }
         }
         player.addListener(listener)
@@ -387,7 +395,12 @@ fun PlayerScreen(
             if (player.currentMediaItem?.mediaId == currentId.toString()) {
                 val pos = player.currentPosition
                 val dur = player.duration
-                onSavePosition(currentId, if (dur > 0 && pos >= dur - 2_000) 0 else pos)
+                if (dur > 0 && pos >= dur - 2_000) {
+                    onSavePosition(currentId, 0)
+                    onMarkWatched(currentId)
+                } else {
+                    onSavePosition(currentId, pos)
+                }
             }
             player.removeListener(listener)
             onPipContextChanged(false, 0, 0)

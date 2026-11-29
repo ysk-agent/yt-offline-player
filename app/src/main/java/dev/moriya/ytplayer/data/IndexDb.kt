@@ -37,6 +37,10 @@ data class VideoEntity(
     val hasMeta: Boolean,
     val positionMs: Long = 0,
     val protectedItem: Boolean = false,
+    /** When playback position was last saved (shelf ordering). */
+    val lastPlayedAtMs: Long = 0,
+    /** Finished (autoplay completed it, or marked watched). */
+    val watched: Boolean = false,
 )
 
 @Dao
@@ -53,13 +57,24 @@ interface VideoDao {
     @Query("DELETE FROM videos WHERE mediaId IN (:ids)")
     suspend fun deleteByIds(ids: List<Long>)
 
-    @Query("UPDATE videos SET positionMs = :pos WHERE mediaId = :id")
-    suspend fun setPosition(id: Long, pos: Long)
+    @Query(
+        "UPDATE videos SET positionMs = :pos, lastPlayedAtMs = :playedAt " +
+            "WHERE mediaId = :id"
+    )
+    suspend fun setPosition(id: Long, pos: Long, playedAt: Long)
+
+    @Query("UPDATE videos SET watched = :watched WHERE mediaId = :id")
+    suspend fun setWatched(id: Long, watched: Boolean)
+
+    @Query(
+        "UPDATE videos SET positionMs = 0, watched = 0 WHERE mediaId = :id"
+    )
+    suspend fun resetProgress(id: Long)
 }
 
 @Database(
     entities = [VideoEntity::class, SignalEventEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class IndexDb : RoomDatabase() {
@@ -82,10 +97,25 @@ abstract class IndexDb : RoomDatabase() {
             }
         }
 
+        /** v3 adds last-played stamps and the watched flag (shelf). */
+        private val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `videos` ADD COLUMN " +
+                        "`lastPlayedAtMs` INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "ALTER TABLE `videos` ADD COLUMN " +
+                        "`watched` INTEGER NOT NULL DEFAULT 0"
+                )
+            }
+        }
+
         fun get(context: Context): IndexDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext, IndexDb::class.java, "index.db"
-            ).addMigrations(MIGRATION_1_2).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
+                .also { instance = it }
         }
     }
 }

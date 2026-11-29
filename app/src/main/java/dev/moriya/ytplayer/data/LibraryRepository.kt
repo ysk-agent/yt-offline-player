@@ -29,7 +29,13 @@ class LibraryRepository(context: Context) {
 
     fun contentUri(mediaId: Long): Uri = Companion.contentUri(mediaId)
 
-    suspend fun setPosition(mediaId: Long, positionMs: Long) = dao.setPosition(mediaId, positionMs)
+    suspend fun setPosition(mediaId: Long, positionMs: Long) =
+        dao.setPosition(mediaId, positionMs, System.currentTimeMillis())
+
+    suspend fun setWatched(mediaId: Long, watched: Boolean) =
+        dao.setWatched(mediaId, watched)
+
+    suspend fun resetProgress(mediaId: Long) = dao.resetProgress(mediaId)
 
     suspend fun refresh() = withContext(Dispatchers.IO) {
         val store = queryMediaStore()
@@ -127,6 +133,8 @@ class LibraryRepository(context: Context) {
             hasMeta = json != null,
             positionMs = old?.positionMs ?: 0,
             protectedItem = old?.protectedItem ?: false,
+            lastPlayedAtMs = old?.lastPlayedAtMs ?: 0,
+            watched = old?.watched ?: false,
         )
     }
 

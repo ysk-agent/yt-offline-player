@@ -174,6 +174,31 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     fun savePosition(mediaId: Long, positionMs: Long) {
         viewModelScope.launch { repository.setPosition(mediaId, positionMs) }
     }
+
+    /**
+     * The "continue watching" shelf: started but not finished and
+     * not marked watched, most recently played first (batch 3's
+     * H1 — the list is a resume shelf; finished items sink out).
+     */
+    val shelf: StateFlow<List<VideoEntity>> = videos
+        .map { list ->
+            list.filter { v ->
+                !v.watched && v.positionMs > 5_000 &&
+                    (v.durationMs <= 0 || v.positionMs < v.durationMs - 2_000)
+            }.sortedWith(
+                compareByDescending<VideoEntity> { it.lastPlayedAtMs }
+                    .thenByDescending { it.positionMs }
+            ).take(12)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun markWatched(mediaId: Long) {
+        viewModelScope.launch { repository.setWatched(mediaId, true) }
+    }
+
+    fun resetProgress(mediaId: Long) {
+        viewModelScope.launch { repository.resetProgress(mediaId) }
+    }
 }
 
 private fun appVersion(app: Application): String = runCatching {

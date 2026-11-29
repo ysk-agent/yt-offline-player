@@ -124,6 +124,7 @@ private fun LibraryRoot(
     val videos by viewModel.videos.collectAsState()
     val channels by viewModel.channels.collectAsState()
     val queue by viewModel.queue.collectAsState()
+    val shelf by viewModel.shelf.collectAsState()
     val channel by viewModel.selectedChannel.collectAsState()
     val likedIds by viewModel.likedMediaIds.collectAsState()
     val query by viewModel.query.collectAsState()
@@ -171,6 +172,11 @@ private fun LibraryRoot(
             onQueryChange = { viewModel.setQuery(it) },
             onPlayRandom = {
                 queue.randomOrNull()?.let { entity -> openPlayer(entity) }
+            },
+            shelf = shelf,
+            onMarkWatched = { entity -> viewModel.markWatched(entity.mediaId) },
+            onResetProgress = { entity ->
+                viewModel.resetProgress(entity.mediaId)
             },
         )
         NowPlayingBar(

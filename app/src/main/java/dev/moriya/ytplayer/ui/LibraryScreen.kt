@@ -66,6 +66,9 @@ fun LibraryScreen(
     query: String = "",
     onQueryChange: (String) -> Unit = {},
     onPlayRandom: () -> Unit = {},
+    shelf: List<VideoEntity> = emptyList(),
+    onMarkWatched: (VideoEntity) -> Unit = {},
+    onResetProgress: (VideoEntity) -> Unit = {},
 ) {
     val channel = selectedChannel
     val shown = videos
@@ -164,11 +167,148 @@ fun LibraryScreen(
                 contentPadding = PaddingValues(vertical = 8.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
+                // The resume shelf leads the list when no filter is
+                // active (batch 3 H1: the list is a resume shelf).
+                if (shelf.isNotEmpty() && channel == null &&
+                    selectedTag == null && query.isBlank()
+                ) {
+                    item(key = "shelf") {
+                        ShelfSection(
+                            shelf = shelf,
+                            onVideoClick = onVideoClick,
+                            onMarkWatched = onMarkWatched,
+                            onResetProgress = onResetProgress,
+                        )
+                    }
+                }
                 items(shown, key = { it.mediaId }) { video ->
                     VideoRow(video, liked = video.mediaId in likedIds) {
                         onVideoClick(video)
                     }
                 }
+            }
+        }
+    }
+}
+
+/** The "continue watching" shelf: in-progress items, newest first. */
+@Composable
+private fun ShelfSection(
+    shelf: List<VideoEntity>,
+    onVideoClick: (VideoEntity) -> Unit,
+    onMarkWatched: (VideoEntity) -> Unit,
+    onResetProgress: (VideoEntity) -> Unit,
+) {
+    Text(
+        "続きから",
+        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+        color = MaterialTheme.colorScheme.onBackground,
+        modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 8.dp),
+    )
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.padding(bottom = 8.dp),
+    ) {
+        items(shelf, key = { it.mediaId }) { video ->
+            ShelfCard(
+                video = video,
+                onClick = { onVideoClick(video) },
+                onMarkWatched = { onMarkWatched(video) },
+                onResetProgress = { onResetProgress(video) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShelfCard(
+    video: VideoEntity,
+    onClick: () -> Unit,
+    onMarkWatched: () -> Unit,
+    onResetProgress: () -> Unit,
+) {
+    Column(
+        Modifier.width(200.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(onClick = onClick)
+            .padding(8.dp),
+    ) {
+        ShelfThumbnail(video)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            video.title,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontWeight = FontWeight.Bold,
+            ),
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        video.channel?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (video.durationMs > 0) {
+            Text(
+                "あと ${formatDuration(video.durationMs - video.positionMs)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Row {
+            TextButton(onClick = onMarkWatched) { Text("視聴済み") }
+            TextButton(onClick = onResetProgress) { Text("最初から") }
+        }
+    }
+}
+
+@Composable
+private fun ShelfThumbnail(video: VideoEntity) {
+    val context = LocalContext.current
+    val thumb by produceState<Bitmap?>(null, video.mediaId) {
+        value = if (Build.VERSION.SDK_INT >= 29) {
+            runCatching {
+                context.contentResolver.loadThumbnail(
+                    LibraryRepository.contentUri(video.mediaId),
+                    Size(400, 225),
+                    null,
+                )
+            }.getOrNull()
+        } else {
+            null
+        }
+    }
+    Box(
+        Modifier.size(184.dp, 104.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surface),
+    ) {
+        val bmp = thumb
+        if (bmp != null) {
+            Image(
+                bmp.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        if (video.durationMs > 0 && video.positionMs > 0) {
+            val frac = video.positionMs.toFloat() / video.durationMs
+            Box(
+                Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp)
+                    .background(Color.White.copy(alpha = 0.35f)),
+            ) {
+                Box(
+                    Modifier.fillMaxWidth(frac).height(3.dp)
+                        .background(MaterialTheme.colorScheme.primary),
+                )
             }
         }
     }
@@ -205,9 +345,16 @@ private fun VideoRow(video: VideoEntity, liked: Boolean = false, onClick: () -> 
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (video.positionMs > 5_000 || liked) {
+            val showProgress = !video.watched && video.positionMs > 5_000
+            if (showProgress || liked || video.watched) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (video.positionMs > 5_000) {
+                    if (video.watched) {
+                        Text(
+                            "視聴済み",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else if (showProgress) {
                         Text(
                             "途中まで再生",
                             style = MaterialTheme.typography.bodySmall,
@@ -215,7 +362,9 @@ private fun VideoRow(video: VideoEntity, liked: Boolean = false, onClick: () -> 
                         )
                     }
                     if (liked) {
-                        if (video.positionMs > 5_000) Spacer(Modifier.width(8.dp))
+                        if (video.watched || showProgress) {
+                            Spacer(Modifier.width(8.dp))
+                        }
                         Icon(
                             Icons.Filled.Favorite,
                             contentDescription = "like",
@@ -274,7 +423,7 @@ private fun VideoThumbnail(video: VideoEntity) {
             }
         }
         // Watched-position bar along the thumbnail's bottom edge.
-        if (video.durationMs > 0 && video.positionMs > 0 &&
+        if (!video.watched && video.durationMs > 0 && video.positionMs > 0 &&
             video.positionMs < video.durationMs - 2_000
         ) {
             val frac = video.positionMs.toFloat() / video.durationMs

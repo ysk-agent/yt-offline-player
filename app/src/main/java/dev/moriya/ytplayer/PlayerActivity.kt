@@ -394,6 +394,7 @@ private fun PlayerRoot(
         inPip = inPip,
         onBack = onBack,
         onSavePosition = { id, pos -> viewModel.savePosition(id, pos) },
+        onMarkWatched = { id -> viewModel.markWatched(id) },
         onPipContextChanged = onPipContextChanged,
         onSourceRectChanged = onSourceRectChanged,
     )
