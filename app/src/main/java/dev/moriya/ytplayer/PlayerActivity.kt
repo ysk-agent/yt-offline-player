@@ -15,6 +15,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -151,6 +152,14 @@ class PlayerActivity : ComponentActivity() {
                         onEnterPip = { enterPipNow() },
                         onBack = { backToLibrary() },
                         onPipContextChanged = { open, w, h ->
+                            if (open != playerScreenOpen ||
+                                w != videoWidth || h != videoHeight
+                            ) {
+                                Log.i(
+                                    TAG_PIP,
+                                    "pipContext: open=$open video=${w}x$h",
+                                )
+                            }
                             playerScreenOpen = open
                             videoWidth = w
                             videoHeight = h
@@ -191,6 +200,11 @@ class PlayerActivity : ComponentActivity() {
      *  entry needs (controller, player surface) is in place. */
     private fun maybeEnterPip() {
         if (!enterPipRequested) return
+        Log.i(
+            TAG_PIP,
+            "maybeEnterPip: controller=${controller != null} " +
+                "screenOpen=$playerScreenOpen",
+        )
         if (controller == null || !playerScreenOpen) return
         if (enterPipNow()) enterPipRequested = false
     }
@@ -213,6 +227,12 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        Log.i(
+            TAG_PIP,
+            "onUserLeaveHint: sdk=${Build.VERSION.SDK_INT} " +
+                "screenOpen=$playerScreenOpen audioOnly=$audioOnly " +
+                "item=${controller?.currentMediaItem != null} inPip=$inPip",
+        )
         // On Android 12+ the params' autoEnterEnabled handles this.
         if (Build.VERSION.SDK_INT >= 31) return
         val p = controller
@@ -228,19 +248,51 @@ class PlayerActivity : ComponentActivity() {
      */
     private fun backToLibrary() {
         val p = controller
+        Log.i(
+            TAG_PIP,
+            "backToLibrary: item=${p?.currentMediaItem != null} " +
+                "audioOnly=$audioOnly inPip=$inPip",
+        )
         if (p?.currentMediaItem != null && !audioOnly) {
-            if (!enterPipNow()) finish()
+            if (!enterPipNow()) {
+                Log.i(TAG_PIP, "backToLibrary: PiP entry failed -> finish()")
+                finish()
+            }
         } else {
+            Log.i(TAG_PIP, "backToLibrary: PiP not applicable -> finish()")
             finish()
         }
     }
 
     /** Enter PiP right away (the player's PiP button, back-to-library). */
     private fun enterPipNow(): Boolean {
-        val p = controller ?: return false
-        if (p.currentMediaItem == null || audioOnly) return false
-        return runCatching { enterPictureInPictureMode(buildPipParams()) }
-            .getOrDefault(false)
+        val p = controller
+        if (p == null) {
+            Log.i(TAG_PIP, "enterPipNow: controller is null -> false")
+            return false
+        }
+        if (p.currentMediaItem == null) {
+            Log.i(TAG_PIP, "enterPipNow: no current media item -> false")
+            return false
+        }
+        if (audioOnly) {
+            Log.i(TAG_PIP, "enterPipNow: audioOnly -> false")
+            return false
+        }
+        val result = runCatching {
+            enterPictureInPictureMode(buildPipParams())
+        }
+        result.exceptionOrNull()?.let {
+            Log.w(TAG_PIP, "enterPipNow: enterPictureInPictureMode threw", it)
+        }
+        Log.i(
+            TAG_PIP,
+            "enterPipNow: result=${result.getOrDefault(false)} " +
+                "screenOpen=$playerScreenOpen " +
+                "video=${videoWidth}x$videoHeight rect=$videoRect " +
+                "playing=${p.isPlaying} state=${p.playbackState}",
+        )
+        return result.getOrDefault(false)
     }
 
     private fun pipPendingIntent(action: String, requestCode: Int): android.app.PendingIntent =
@@ -317,6 +369,17 @@ class PlayerActivity : ComponentActivity() {
     private fun updatePipParams() {
         if (!playerScreenOpen) return
         runCatching { setPictureInPictureParams(buildPipParams()) }
+            .onFailure {
+                Log.w(TAG_PIP, "updatePipParams: setPictureInPictureParams threw", it)
+            }
+        if (Build.VERSION.SDK_INT >= 31) {
+            Log.d(
+                TAG_PIP,
+                "updatePipParams: autoEnter=" +
+                    "${controller?.currentMediaItem != null && !audioOnly} " +
+                    "video=${videoWidth}x$videoHeight",
+            )
+        }
     }
 
     /** The rate drawn as text on a transparent bitmap (PiP action icon). */
@@ -344,9 +407,17 @@ class PlayerActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         inPip = isInPictureInPictureMode
+        Log.i(TAG_PIP, "onPictureInPictureModeChanged: inPip=$isInPictureInPictureMode")
     }
 
     companion object {
+        // Debug logging for the PiP-entry investigation
+        // (Yosuke, 2026-11-30): the first back-to-library PiP
+        // entry sometimes does not engage while HOME always
+        // does; reproduction is hard, so every PiP gate and
+        // outcome is logged under this tag for later reading.
+        const val TAG_PIP = "YtPip"
+
         const val EXTRA_START_ID = "dev.moriya.ytplayer.extra.START_ID"
         const val EXTRA_QUEUE_IDS = "dev.moriya.ytplayer.extra.QUEUE_IDS"
         const val EXTRA_DIRECTION_DOWN = "dev.moriya.ytplayer.extra.DIRECTION_DOWN"
