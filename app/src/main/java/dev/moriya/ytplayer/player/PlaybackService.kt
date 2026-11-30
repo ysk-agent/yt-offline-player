@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
@@ -146,6 +147,44 @@ class PlaybackService : MediaSessionService() {
                     applyingChannelSpeed = true
                     player.setPlaybackSpeed(saved)
                 }
+            }
+        })
+        // Playback-state tracing (Yosuke, 2026-11-30): a video
+        // was seen flapping between play and pause with the
+        // position frozen. The logcat window had already
+        // rotated by the time it was reported, so every state
+        // transition is logged through PipLog (tag YtPip) —
+        // playWhenReady with its change reason separates a
+        // focus fight from a buffering stall, and the
+        // suppression reason names transient audio focus loss.
+        player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                PipLog.i(
+                    "isPlaying=$isPlaying state=${player.playbackState} " +
+                        "suppression=${player.playbackSuppressionReason} " +
+                        "pos=${player.currentPosition}",
+                )
+            }
+
+            override fun onPlayWhenReadyChanged(
+                playWhenReady: Boolean,
+                reason: Int,
+            ) {
+                PipLog.i("playWhenReady=$playWhenReady reason=$reason")
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                PipLog.i(
+                    "playbackState=$playbackState " +
+                        "pos=${player.currentPosition}",
+                )
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                PipLog.w(
+                    "playerError: ${error.errorCodeName} ${error.message}",
+                    error,
+                )
             }
         })
         mediaSession = MediaSession.Builder(this, player)
