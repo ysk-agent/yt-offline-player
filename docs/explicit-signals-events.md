@@ -149,3 +149,33 @@ Both under-learn explicit operations.
   This is the data contract only; the learning side consumes it.
 - No sync / server. YT Player data stays local until a sync decision
   is made.
+
+## Addendum 2026-11-30: tags are born on the downloader side
+
+Yosuke's direction (2026-11-30): tagging belongs at download time,
+where the material is richest — not in the player. The downloader
+(YT-DL Test) is being asked to bridge `description` / `source_tags`
+/ `categories` from `extract_info` and to embed the tags it
+generates at download time as `tags` in the meta.json freeform
+atom. The player side changes when that schema lands; until then
+the current behaviour (tagger-v0.1-rules) stands.
+
+Player-side contract once embedded `tags` exist:
+
+- The reader picks `tags` up from meta.json at scan time, like
+  title/channel today, and the index stores them per video.
+- A video WITH embedded tags treats them as authoritative for
+  display and library filtering. The rule tagger generates no
+  candidates for such a video and never auto-applies.
+- A video WITHOUT embedded tags (older downloads) keeps the
+  current behaviour unchanged: rule candidates, auto-apply at
+  the threshold, the tag sheet as today.
+- The event log stays the player's responsibility either way.
+  Embedded tags are the *initial* tags: a user removing one
+  records the existing `auto_tag_removed` event (a hard negative
+  — the tag never returns for that video even though it stays
+  in the file), and manual additions keep recording
+  `tag_selected`. Derived state = embedded − removed + manual.
+- Display class for embedded tags: machine-generated, so they
+  render in the outlined "auto" style; the recorded model label
+  is the downloader's, not tagger-v0.1-rules.
