@@ -1,5 +1,6 @@
 package dev.moriya.ytplayer.player
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
@@ -9,7 +10,11 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -45,10 +50,36 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        val player = ExoPlayer.Builder(this).build()
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        // Silence skipping (Yosuke, 2026-11-30): silent stretches
+        // of 1.5 s or more collapse in the audio sink, so a
+        // video's silent tail no longer has to play out before
+        // autoplay moves on — and dead air inside talk videos
+        // tightens too. The UI toggle flips it live through
+        // SilenceSkip; the persisted choice is applied here.
+        val silenceProcessor = SilenceSkippingAudioProcessor().apply {
+            setMinimumSilenceDurationUs(SILENCE_MIN_US)
+            setEnabled(prefs.getBoolean(KEY_SILENCE_SKIP, true))
+        }
+        SilenceSkip.processor = silenceProcessor
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink = DefaultAudioSink.Builder()
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioTrackPlaybackParameters(
+                    enableAudioTrackPlaybackParams
+                )
+                .setAudioProcessors(arrayOf(silenceProcessor))
+                .build()
+        }
+        val player = ExoPlayer.Builder(this)
+            .setRenderersFactory(renderersFactory)
+            .build()
         // The chosen rate persists across restarts (yt-client does the
         // same with its user rate) and is re-applied to the player here.
-        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         player.setPlaybackSpeed(prefs.getFloat(KEY_SPEED, 1.0f))
         player.addListener(object : Player.Listener {
             override fun onPlaybackParametersChanged(params: PlaybackParameters) {
@@ -251,6 +282,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        SilenceSkip.processor = null
         mediaSession?.run {
             player.release()
             release()
@@ -267,6 +299,9 @@ class PlaybackService : MediaSessionService() {
 
         const val ACTION_ENTER_PIP = "dev.moriya.ytplayer.action.ENTER_PIP"
         const val ACTION_CYCLE_SPEED = "dev.moriya.ytplayer.action.CYCLE_SPEED"
+
+        const val KEY_SILENCE_SKIP = "silence_skip"
+        const val SILENCE_MIN_US = 1_500_000L
 
         fun channelKey(channel: String) = "speed_ch:$channel"
 

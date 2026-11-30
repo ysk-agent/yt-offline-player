@@ -253,6 +253,16 @@ fun PlayerScreen(
                 .getBoolean("autoplay_countdown", true)
         )
     }
+    // Silence skipping (Yosuke, 2026-11-30): the toggle lives
+    // in the queue sheet next to the autoplay toggle, persists
+    // in the same prefs, and flips the service's audio
+    // processor live through SilenceSkip.
+    var silenceSkip by remember {
+        mutableStateOf(
+            uiContext.getSharedPreferences("ytplayer", android.content.Context.MODE_PRIVATE)
+                .getBoolean("silence_skip", true)
+        )
+    }
     var countdownNextId by remember { mutableStateOf<Long?>(null) }
     var countdownLeft by remember { mutableFloatStateOf(0f) }
     var countdownArmedFor by remember { mutableLongStateOf(-1L) }
@@ -479,7 +489,7 @@ fun PlayerScreen(
                     ) {
                         player.pause()
                         countdownNextId = queueOrder[idx + 1]
-                        countdownLeft = 10f
+                        countdownLeft = 5f
                     }
                 }
             }
@@ -1118,6 +1128,14 @@ fun PlayerScreen(
                     "ytplayer", android.content.Context.MODE_PRIVATE,
                 ).edit().putBoolean("autoplay_countdown", enabled).apply()
             },
+            silenceSkip = silenceSkip,
+            onSilenceSkipChange = { enabled ->
+                silenceSkip = enabled
+                uiContext.getSharedPreferences(
+                    "ytplayer", android.content.Context.MODE_PRIVATE,
+                ).edit().putBoolean("silence_skip", enabled).apply()
+                dev.moriya.ytplayer.player.SilenceSkip.setEnabled(enabled)
+            },
             onJump = { id ->
                 val idx = queueOrder.indexOf(id)
                 if (idx >= 0) {
@@ -1238,7 +1256,7 @@ private fun CountdownCard(
             ) {
                 Box(
                     Modifier.fillMaxWidth(
-                        (secondsLeft / 10f).coerceIn(0f, 1f),
+                        (secondsLeft / 5f).coerceIn(0f, 1f),
                     ).height(4.dp)
                         .background(
                             MaterialTheme.colorScheme.primary,
@@ -1268,6 +1286,8 @@ private fun QueueSheet(
     currentId: Long,
     autoplayCountdown: Boolean,
     onAutoplayChange: (Boolean) -> Unit,
+    silenceSkip: Boolean,
+    onSilenceSkipChange: (Boolean) -> Unit,
     onJump: (Long) -> Unit,
     onRemove: (Long) -> Unit,
     onMove: (Int, Int) -> Unit,
@@ -1291,6 +1311,20 @@ private fun QueueSheet(
             Switch(
                 checked = autoplayCountdown,
                 onCheckedChange = onAutoplayChange,
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "無音区間をスキップ（1.5秒以上）",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            Switch(
+                checked = silenceSkip,
+                onCheckedChange = onSilenceSkipChange,
             )
         }
         val listState = rememberLazyListState()

@@ -213,3 +213,17 @@ the notification goes through the living PlayerActivity
 when there is one; from the background, the service brings
 the activity forward with an enter-PiP extra and it enters
 PiP as it resumes.
+
+## Addendum 2026-11-30 (v0.2.4): silence skipping, shorter countdown
+
+Direct instruction from Yosuke (2026-11-30): autoplay to
+the next video feels slow; add silence detection and
+tighten the transition. The player now runs Media3's
+SilenceSkippingAudioProcessor in the audio sink: silent
+stretches of 1.5 s or more collapse, so a video's silent
+tail no longer plays out before the next item starts (and
+dead air inside talk videos tightens as a side effect).
+The toggle sits in the queue sheet next to the autoplay
+toggle, persists, and defaults to on. The autoplay
+countdown also shortens from 10 s to 5 s — the cancellable
+countdown stays, it just waits less.
