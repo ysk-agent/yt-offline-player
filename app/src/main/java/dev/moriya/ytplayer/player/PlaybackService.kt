@@ -57,8 +57,15 @@ class PlaybackService : MediaSessionService() {
         // autoplay moves on — and dead air inside talk videos
         // tightens too. The UI toggle flips it live through
         // SilenceSkip; the persisted choice is applied here.
-        val silenceProcessor = SilenceSkippingAudioProcessor().apply {
-            setMinimumSilenceDurationUs(SILENCE_MIN_US)
+        val silenceProcessor = SilenceSkippingAudioProcessor(
+            /* minimumSilenceDurationUs = */ SILENCE_MIN_US,
+            /* silenceRetentionRatio = */ 0.1f,
+            /* maxSilenceToKeepDurationUs = */ 500_000L,
+            /* minVolumeToKeepPercentageWhenMuting = */
+            SilenceSkippingAudioProcessor.DEFAULT_MIN_VOLUME_TO_KEEP_PERCENTAGE,
+            /* silenceThresholdLevel = */
+            SilenceSkippingAudioProcessor.DEFAULT_SILENCE_THRESHOLD_LEVEL,
+        ).apply {
             setEnabled(prefs.getBoolean(KEY_SILENCE_SKIP, true))
         }
         SilenceSkip.processor = silenceProcessor
@@ -69,7 +76,7 @@ class PlaybackService : MediaSessionService() {
                 enableAudioTrackPlaybackParams: Boolean,
             ): AudioSink = DefaultAudioSink.Builder()
                 .setEnableFloatOutput(enableFloatOutput)
-                .setEnableAudioTrackPlaybackParameters(
+                .setEnableAudioTrackPlaybackParams(
                     enableAudioTrackPlaybackParams
                 )
                 .setAudioProcessors(arrayOf(silenceProcessor))

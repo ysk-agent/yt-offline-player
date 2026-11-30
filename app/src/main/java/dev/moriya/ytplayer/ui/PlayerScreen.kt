@@ -1135,6 +1135,14 @@ fun PlayerScreen(
                     "ytplayer", android.content.Context.MODE_PRIVATE,
                 ).edit().putBoolean("silence_skip", enabled).apply()
                 dev.moriya.ytplayer.player.SilenceSkip.setEnabled(enabled)
+                // The processor's enabled flag only takes effect
+                // on a flush; a same-position seek flushes the
+                // audio sink so the toggle applies immediately.
+                if (player.playbackState == Player.STATE_READY ||
+                    player.playbackState == Player.STATE_BUFFERING
+                ) {
+                    player.seekTo(player.currentPosition)
+                }
             },
             onJump = { id ->
                 val idx = queueOrder.indexOf(id)
