@@ -200,3 +200,16 @@ v0.1.5 zone geometry.
   memory keep the current speed. The long-press boost
   layers on top as before — its restore returns to the
   channel's speed.
+
+## Addendum 2026-11-30 (v0.2.3): media notification actions
+
+Direct instruction from Yosuke (2026-11-30): the media
+notification (and, by construction, the lock-screen media
+controls) gains two custom session actions — enter PiP, and
+cycle the playback speed with the current rate in the
+button's label. The notification keeps prev / play-pause /
+next alongside them (five actions total). PiP entry from
+the notification goes through the living PlayerActivity
+when there is one; from the background, the service brings
+the activity forward with an enter-PiP extra and it enters
+PiP as it resumes.

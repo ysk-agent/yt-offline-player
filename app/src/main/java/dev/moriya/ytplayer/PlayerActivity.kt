@@ -35,6 +35,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import dev.moriya.ytplayer.player.PipBridge
 import dev.moriya.ytplayer.player.PlayerConnection
 import dev.moriya.ytplayer.ui.AppColors
 import dev.moriya.ytplayer.ui.LibraryViewModel
@@ -60,6 +61,11 @@ class PlayerActivity : ComponentActivity() {
     private var controller by mutableStateOf<Player?>(null)
     private var inPip by mutableStateOf(false)
     private var audioOnly by mutableStateOf(false)
+
+    // Set when the media notification's PiP action brought this
+    // activity forward: enter PiP as soon as the player surface
+    // is ready (see maybeEnterPip).
+    private var enterPipRequested = false
 
     // What to play, from the launching intent (refreshable via
     // onNewIntent when another video is tapped in the library
@@ -97,6 +103,11 @@ class PlayerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         readIntent(intent)
+        // The media notification's PiP action reaches the living
+        // activity through here (PlaybackService falls back to a
+        // foreground launch + EXTRA_ENTER_PIP when no handler is
+        // registered).
+        PipBridge.enterPipHandler = { enterPipNow() }
         connection = PlayerConnection(this)
         connection.connect { c ->
             controller = c
@@ -105,6 +116,7 @@ class PlayerActivity : ComponentActivity() {
                 override fun onPlaybackParametersChanged(params: PlaybackParameters) =
                     updatePipParams()
             })
+            maybeEnterPip()
         }
         ContextCompat.registerReceiver(
             this,
@@ -143,6 +155,7 @@ class PlayerActivity : ComponentActivity() {
                             videoWidth = w
                             videoHeight = h
                             updatePipParams()
+                            maybeEnterPip()
                         },
                         onSourceRectChanged = { rect ->
                             videoRect = rect
@@ -164,6 +177,22 @@ class PlayerActivity : ComponentActivity() {
         startId = intent.getLongExtra(EXTRA_START_ID, -1L)
         queueIds = intent.getLongArrayExtra(EXTRA_QUEUE_IDS)?.toList() ?: emptyList()
         directionDown = intent.getBooleanExtra(EXTRA_DIRECTION_DOWN, true)
+        if (intent.getBooleanExtra(EXTRA_ENTER_PIP, false)) {
+            enterPipRequested = true
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        maybeEnterPip()
+    }
+
+    /** Honour a notification-PiP launch once everything PiP
+     *  entry needs (controller, player surface) is in place. */
+    private fun maybeEnterPip() {
+        if (!enterPipRequested) return
+        if (controller == null || !playerScreenOpen) return
+        if (enterPipNow()) enterPipRequested = false
     }
 
     override fun finish() {
@@ -176,6 +205,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        PipBridge.enterPipHandler = null
         runCatching { unregisterReceiver(pipReceiver) }
         if (isFinishing) connection.disconnect()
         super.onDestroy()
@@ -320,6 +350,7 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_START_ID = "dev.moriya.ytplayer.extra.START_ID"
         const val EXTRA_QUEUE_IDS = "dev.moriya.ytplayer.extra.QUEUE_IDS"
         const val EXTRA_DIRECTION_DOWN = "dev.moriya.ytplayer.extra.DIRECTION_DOWN"
+        const val EXTRA_ENTER_PIP = "dev.moriya.ytplayer.extra.ENTER_PIP"
 
         private const val ACTION_PIP_TOGGLE = "dev.moriya.ytplayer.action.PIP_TOGGLE"
         private const val ACTION_PIP_SPEED = "dev.moriya.ytplayer.action.PIP_SPEED"

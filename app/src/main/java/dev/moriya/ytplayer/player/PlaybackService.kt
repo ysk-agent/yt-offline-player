@@ -1,6 +1,7 @@
 package dev.moriya.ytplayer.player
 
 import android.content.Intent
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.MediaItem
@@ -9,10 +10,20 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import dev.moriya.ytplayer.PlayerActivity
+import dev.moriya.ytplayer.R
 import dev.moriya.ytplayer.data.IndexDb
 import dev.moriya.ytplayer.data.LibraryRepository
+import dev.moriya.ytplayer.ui.formatRate
+import dev.moriya.ytplayer.ui.nextRate
 import kotlinx.coroutines.runBlocking
 
 /**
@@ -41,6 +52,9 @@ class PlaybackService : MediaSessionService() {
         player.setPlaybackSpeed(prefs.getFloat(KEY_SPEED, 1.0f))
         player.addListener(object : Player.Listener {
             override fun onPlaybackParametersChanged(params: PlaybackParameters) {
+                // The notification's speed button always shows
+                // the current rate, whatever changed it.
+                updateButtonPreferences(params.speed)
                 if (applyingChannelSpeed) {
                     // Applying a channel's remembered speed is not
                     // a user choice: neither the global default nor
@@ -96,7 +110,10 @@ class PlaybackService : MediaSessionService() {
                 }
             }
         })
-        mediaSession = MediaSession.Builder(this, player).build()
+        mediaSession = MediaSession.Builder(this, player)
+            .setCallback(SessionCallback())
+            .build()
+        updateButtonPreferences(player.playbackParameters.speed)
         val savedIds = prefs.getString(KEY_QUEUE, null)
             ?.split(",")
             ?.mapNotNull { it.toLongOrNull() }
@@ -141,6 +158,91 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
         mediaSession
 
+    /**
+     * Session commands behind the media notification's custom
+     * buttons (Yosuke, 2026-11-30): enter PiP, and cycle the
+     * playback speed. As session commands they also surface in
+     * the lock-screen media controls. The button preferences
+     * carry the labels — the speed button's name shows the
+     * current rate and is refreshed on every speed change.
+     */
+    private inner class SessionCallback : MediaSession.Callback {
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): MediaSession.ConnectionResult {
+            val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                .buildUpon()
+                .add(SessionCommand(ACTION_ENTER_PIP, Bundle.EMPTY))
+                .add(SessionCommand(ACTION_CYCLE_SPEED, Bundle.EMPTY))
+                .build()
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(commands)
+                .build()
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            when (customCommand.customAction) {
+                ACTION_ENTER_PIP -> requestEnterPip()
+                ACTION_CYCLE_SPEED -> {
+                    val p = session.player
+                    p.setPlaybackSpeed(nextRate(p.playbackParameters.speed))
+                }
+            }
+            return Futures.immediateFuture(
+                SessionResult(SessionResult.RESULT_SUCCESS)
+            )
+        }
+    }
+
+    private fun updateButtonPreferences(speed: Float) {
+        val session = mediaSession ?: return
+        val pip = CommandButton.Builder()
+            .setSessionCommand(SessionCommand(ACTION_ENTER_PIP, Bundle.EMPTY))
+            .setIconResId(R.drawable.ic_pip)
+            .setDisplayName("PiP")
+            .setEnabled(true)
+            .build()
+        val speedButton = CommandButton.Builder()
+            .setSessionCommand(SessionCommand(ACTION_CYCLE_SPEED, Bundle.EMPTY))
+            .setIconResId(R.drawable.ic_speed)
+            .setDisplayName("速度 ${formatRate(speed)}x")
+            .setEnabled(true)
+            .build()
+        runCatching {
+            session.setMediaButtonPreferences(ImmutableList.of(pip, speedButton))
+        }
+    }
+
+    /**
+     * The notification's PiP action. PiP entry is an activity
+     * operation: if the player activity is alive it enters PiP
+     * directly through [PipBridge]; otherwise (app in the
+     * background) the activity is brought forward carrying an
+     * enter-PiP extra and enters PiP as it resumes.
+     */
+    private fun requestEnterPip() {
+        if (PipBridge.enterPipHandler?.invoke() == true) return
+        val player = mediaSession?.player ?: return
+        val current = player.currentMediaItem ?: return
+        val startId = current.mediaId.toLongOrNull() ?: return
+        val ids = (0 until player.mediaItemCount).mapNotNull {
+            player.getMediaItemAt(it).mediaId.toLongOrNull()
+        }
+        val intent = PlayerActivity.intent(this, startId, ids, true)
+            .putExtra(PlayerActivity.EXTRA_ENTER_PIP, true)
+            .addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            )
+        runCatching { startActivity(intent) }
+    }
+
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = mediaSession?.player
         if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
@@ -162,6 +264,9 @@ class PlaybackService : MediaSessionService() {
         const val KEY_SPEED = "speed"
         const val KEY_QUEUE = "queue_ids"
         const val KEY_QUEUE_INDEX = "queue_index"
+
+        const val ACTION_ENTER_PIP = "dev.moriya.ytplayer.action.ENTER_PIP"
+        const val ACTION_CYCLE_SPEED = "dev.moriya.ytplayer.action.CYCLE_SPEED"
 
         fun channelKey(channel: String) = "speed_ch:$channel"
 
