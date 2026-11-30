@@ -130,6 +130,7 @@ private fun LibraryRoot(
     val query by viewModel.query.collectAsState()
     val selectedTag by viewModel.selectedTag.collectAsState()
     val allTags by viewModel.allTags.collectAsState()
+    val isRefreshing by viewModel.isRefreshing.collectAsState()
     var directionDown by remember { mutableStateOf(true) }
 
     // The player reports its direction toggle back on finish, so
@@ -178,6 +179,8 @@ private fun LibraryRoot(
             onResetProgress = { entity ->
                 viewModel.resetProgress(entity.mediaId)
             },
+            onRefresh = { viewModel.refresh() },
+            isRefreshing = isRefreshing,
         )
         NowPlayingBar(
             player = player,

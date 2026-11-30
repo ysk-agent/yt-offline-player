@@ -21,17 +21,22 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -69,9 +74,57 @@ fun LibraryScreen(
     shelf: List<VideoEntity> = emptyList(),
     onMarkWatched: (VideoEntity) -> Unit = {},
     onResetProgress: (VideoEntity) -> Unit = {},
+    onRefresh: () -> Unit = {},
+    isRefreshing: Boolean = false,
 ) {
     val channel = selectedChannel
     val shown = videos
+
+    // Explicit list state, hoisted here and never recreated, so a
+    // refresh (which only changes the Room-backed list) cannot reset
+    // the scroll position. Items already carry stable keys (mediaId).
+    val listState = rememberLazyListState()
+    val shelfVisible = shelf.isNotEmpty() && channel == null &&
+        selectedTag == null && query.isBlank()
+
+    // Anchor preservation across a refresh: when items are inserted
+    // or removed ahead of the viewport (a newly downloaded video
+    // sorts to the top), LazyListState's index alone would show a
+    // different item. Capture the first visible item's key at the
+    // moment refresh is triggered, and after the refresh completes
+    // scroll back to that same key with the same offset.
+    var pendingAnchorKey by remember { mutableStateOf<Any?>(null) }
+    var pendingAnchorOffset by remember { mutableStateOf(0) }
+
+    fun currentItemKeys(): List<Any> = buildList {
+        if (shelfVisible) add("shelf")
+        shown.forEach { add(it.mediaId) }
+    }
+
+    fun triggerRefresh() {
+        val keys = currentItemKeys()
+        pendingAnchorKey = keys.getOrNull(listState.firstVisibleItemIndex)
+        pendingAnchorOffset = listState.firstVisibleItemScrollOffset
+        onRefresh()
+    }
+
+    LaunchedEffect(isRefreshing) {
+        if (!isRefreshing && pendingAnchorKey != null) {
+            // Let the Room flow deliver the refreshed list first.
+            kotlinx.coroutines.delay(80)
+            val anchor = pendingAnchorKey
+            pendingAnchorKey = null
+            if (anchor != null && !listState.isScrollInProgress) {
+                val newIndex = currentItemKeys().indexOf(anchor)
+                if (newIndex >= 0 &&
+                    (newIndex != listState.firstVisibleItemIndex ||
+                        listState.firstVisibleItemScrollOffset != pendingAnchorOffset)
+                ) {
+                    listState.scrollToItem(newIndex, pendingAnchorOffset)
+                }
+            }
+        }
+    }
 
     Column(modifier.fillMaxSize()) {
         Row(
@@ -87,6 +140,23 @@ fun LibraryScreen(
                 modifier = Modifier.padding(start = 16.dp, top = 18.dp, bottom = 4.dp),
             )
             Spacer(Modifier.weight(1f))
+            IconButton(
+                onClick = { triggerRefresh() },
+                enabled = !isRefreshing,
+                modifier = Modifier.padding(top = 14.dp),
+            ) {
+                if (isRefreshing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Icon(
+                        Icons.Filled.Refresh,
+                        contentDescription = "更新",
+                    )
+                }
+            }
             TextButton(
                 onClick = onPlayRandom,
                 enabled = videos.isNotEmpty(),
@@ -164,14 +234,13 @@ fun LibraryScreen(
             }
         } else {
             LazyColumn(
+                state = listState,
                 contentPadding = PaddingValues(vertical = 8.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 // The resume shelf leads the list when no filter is
                 // active (batch 3 H1: the list is a resume shelf).
-                if (shelf.isNotEmpty() && channel == null &&
-                    selectedTag == null && query.isBlank()
-                ) {
+                if (shelfVisible) {
                     item(key = "shelf") {
                         ShelfSection(
                             shelf = shelf,

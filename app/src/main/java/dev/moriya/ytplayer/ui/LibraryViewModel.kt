@@ -167,8 +167,19 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing
+
     fun refresh() {
-        viewModelScope.launch { repository.refresh() }
+        if (_isRefreshing.value) return
+        viewModelScope.launch {
+            _isRefreshing.value = true
+            try {
+                repository.refresh()
+            } finally {
+                _isRefreshing.value = false
+            }
+        }
     }
 
     fun savePosition(mediaId: Long, positionMs: Long) {
