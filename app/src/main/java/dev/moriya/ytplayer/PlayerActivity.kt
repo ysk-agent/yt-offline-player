@@ -245,6 +245,21 @@ class PlayerActivity : ComponentActivity() {
         PipLog.i("backToLibrary: item=${p?.currentMediaItem != null} " +
                 "audioOnly=$audioOnly inPip=$inPip",
         )
+        // The library lives in its own task (the v0.1.12
+        // activity split), and nothing guaranteed it was the
+        // task behind this one: Yosuke reproduced the back
+        // path landing on another app with the PiP floating
+        // over it, the library task gone entirely (its
+        // resultTo read t-1). Bring the library forward
+        // explicitly before entering PiP or finishing, so
+        // "back" always lands on the list.
+        startActivity(
+            Intent(this, MainActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+            ),
+        )
+        PipLog.i("backToLibrary: library brought forward")
         if (p?.currentMediaItem != null && !audioOnly) {
             if (!enterPipNow()) {
                 PipLog.i("backToLibrary: PiP entry failed -> finish()")
