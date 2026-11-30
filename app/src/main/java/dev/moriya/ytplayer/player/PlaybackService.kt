@@ -5,7 +5,6 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
@@ -226,7 +225,7 @@ class PlaybackService : MediaSessionService() {
             customCommand: SessionCommand,
             args: Bundle,
         ): ListenableFuture<SessionResult> {
-            Log.i(TAG_PIP, "onCustomCommand: ${customCommand.customAction}")
+            PipLog.i("onCustomCommand: ${customCommand.customAction}")
             when (customCommand.customAction) {
                 ACTION_ENTER_PIP -> requestEnterPip()
                 ACTION_CYCLE_SPEED -> {
@@ -268,15 +267,13 @@ class PlaybackService : MediaSessionService() {
      */
     private fun requestEnterPip() {
         val handled = PipBridge.enterPipHandler?.invoke()
-        Log.i(TAG_PIP, "requestEnterPip: bridge handler result=$handled")
+        PipLog.i("requestEnterPip: bridge handler result=$handled")
         if (handled == true) return
         val player = mediaSession?.player
         val current = player?.currentMediaItem
         val startId = current?.mediaId?.toLongOrNull()
         if (player == null || current == null || startId == null) {
-            Log.i(
-                TAG_PIP,
-                "requestEnterPip: no player/item to launch " +
+            PipLog.i("requestEnterPip: no player/item to launch " +
                     "(player=${player != null}, item=${current != null})",
             )
             return
@@ -292,9 +289,9 @@ class PlaybackService : MediaSessionService() {
             )
         val launched = runCatching { startActivity(intent) }
         launched.exceptionOrNull()?.let {
-            Log.w(TAG_PIP, "requestEnterPip: startActivity threw", it)
+            PipLog.w("requestEnterPip: startActivity threw", it)
         }
-        Log.i(TAG_PIP, "requestEnterPip: fallback launch ok=${launched.isSuccess}")
+        PipLog.i("requestEnterPip: fallback launch ok=${launched.isSuccess}")
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -319,9 +316,6 @@ class PlaybackService : MediaSessionService() {
         const val KEY_SPEED = "speed"
         const val KEY_QUEUE = "queue_ids"
         const val KEY_QUEUE_INDEX = "queue_index"
-
-        // Shared with PlayerActivity's PiP debug logging.
-        const val TAG_PIP = "YtPip"
 
         const val ACTION_ENTER_PIP = "dev.moriya.ytplayer.action.ENTER_PIP"
         const val ACTION_CYCLE_SPEED = "dev.moriya.ytplayer.action.CYCLE_SPEED"
