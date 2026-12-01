@@ -49,6 +49,15 @@ jobs:
             yes | "$SDKMANAGER" --licenses > /dev/null || true
             "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
           fi
+      - name: Install ffmpeg and generate the seed video
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          mkdir -p pip-lab-results
+          ffmpeg -v error -y \
+            -f lavfi -i testsrc2=duration=90:size=1280x720:rate=30 \
+            -f lavfi -i sine=frequency=440:duration=90 \
+            -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest pip-lab-results/pip-test.mp4
+          ls -l pip-lab-results/pip-test.mp4
       - name: Build debug APK (lab only, unsigned-by-release-key)
         run: ./gradlew assembleDebug --stacktrace
       - name: Enable KVM

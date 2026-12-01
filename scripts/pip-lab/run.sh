@@ -21,13 +21,25 @@ until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1"
 adb shell svc power stayon true >/dev/null 2>&1 || true
 adb shell wm dismiss-keyguard >/dev/null 2>&1 || true
 
+# Install first: the permission grant below silently fails for a
+# package that does not exist yet (run 1 root cause).
+adb install -r app/build/outputs/apk/debug/app-debug.apk | tee -a "$SUMMARY"
+
 # --- seed one test video into Movies/YT Offline -------------------
-ffmpeg -v error -y \
-  -f lavfi -i testsrc2=duration=90:size=1280x720:rate=30 \
-  -f lavfi -i sine=frequency=440:duration=90 \
-  -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest "$OUT/pip-test.mp4"
+# The workflow generates the video on the host (ffmpeg is not in
+# the emulator-runner environment's default PATH guarantee); fall
+# back to generating here if it is missing.
+if [ ! -f "$OUT/pip-test.mp4" ]; then
+  ffmpeg -v error -y \
+    -f lavfi -i testsrc2=duration=90:size=1280x720:rate=30 \
+    -f lavfi -i sine=frequency=440:duration=90 \
+    -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest "$OUT/pip-test.mp4" \
+    || note "seed_fail: ffmpeg could not generate the test video"
+fi
+[ -f "$OUT/pip-test.mp4" ] || { note "seed_fail: pip-test.mp4 missing"; note "done (aborted)"; cat "$SUMMARY"; exit 0; }
 adb shell mkdir -p "/sdcard/Movies/YT Offline"
 adb push "$OUT/pip-test.mp4" "/sdcard/Movies/YT Offline/pip-test.mp4"
+adb shell ls -l "/sdcard/Movies/YT Offline/" | tee -a "$SUMMARY"
 # MediaStore indexes external storage at boot; reboot once so the
 # seeded file is guaranteed to be in the library.
 adb reboot
@@ -35,8 +47,8 @@ adb wait-for-device
 until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do sleep 3; done
 sleep 5
 adb shell pm grant "$PKG" android.permission.READ_MEDIA_VIDEO >/dev/null 2>&1 || true
-
-adb install -r app/build/outputs/apk/debug/app-debug.apk | tee -a "$SUMMARY"
+adb shell content query --uri content://media/external/video/media \
+  --projection _id:relative_path > "$OUT/media-query.txt" 2>&1 || true
 
 MEDIA_ID="$(adb shell content query --uri content://media/external/video/media \
   --projection _id --where "relative_path LIKE 'Movies/YT Offline/%'" 2>/dev/null \
@@ -66,6 +78,9 @@ start_player() {
   adb logcat -c
   adb shell am start -n "$PKG/.MainActivity" >/dev/null
   sleep 3
+  # Belt and braces: if the media permission dialog is up despite
+  # the grant, allow it (run 1 showed the dialog blocking the list).
+  if tap_by_label "Allow all"; then sleep 2; fi
   tap_by_label "pip-test" || { note "setup_fail: video row not found"; return 1; }
   wait_player || { note "setup_fail: PlayerActivity not foreground"; return 1; }
   sleep 4 # let playback start and pipContext arrive
