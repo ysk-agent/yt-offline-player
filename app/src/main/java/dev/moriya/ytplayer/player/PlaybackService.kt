@@ -96,7 +96,7 @@ class PlaybackService : MediaSessionService() {
             /* minVolumeToKeepPercentageWhenMuting = */
             SilenceSkippingAudioProcessor.DEFAULT_MIN_VOLUME_TO_KEEP_PERCENTAGE,
             /* silenceThresholdLevel = */
-            prefs.getInt(KEY_SILENCE_LEVEL, DEFAULT_SILENCE_LEVEL),
+            prefs.getInt(KEY_SILENCE_LEVEL, DEFAULT_SILENCE_LEVEL).toShort(),
         )
         val processorChain = DefaultAudioSink.DefaultAudioProcessorChain(
             /* audioProcessors = */ emptyArray<AudioProcessor>(),
