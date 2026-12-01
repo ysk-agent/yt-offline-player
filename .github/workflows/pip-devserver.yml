@@ -10,6 +10,16 @@ name: pip-devserver
 # key (baked into devserver.sh); the tailcat address is delivered
 # as an artifact, not printed to the log.
 on:
+  # A workflow_dispatch-only workflow on a non-default branch can
+  # never be dispatched (GitHub registers workflows from the
+  # default branch), so a push touching the server definition is
+  # the bootstrap trigger. Later pushes to those paths restart the
+  # server (concurrency cancels the previous one).
+  push:
+    branches: [pip-lab]
+    paths:
+      - ".github/workflows/pip-devserver.yml"
+      - "scripts/pip-lab/devserver.sh"
   workflow_dispatch:
     inputs:
       lifetime_minutes:
@@ -85,4 +95,4 @@ jobs:
       - name: Keep alive
         run: |
           echo "devserver alive; tailcat SSH is the drive path"
-          sleep $(( ${{ inputs.lifetime_minutes }} * 60 ))
+          sleep $(( ${{ inputs.lifetime_minutes || '300' }} * 60 ))
