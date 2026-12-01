@@ -31,9 +31,9 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk | tee -a "$SUMMARY"
 # back to generating here if it is missing.
 if [ ! -f "$OUT/pip-test.mp4" ]; then
   ffmpeg -v error -y \
-    -f lavfi -i testsrc2=duration=90:size=1280x720:rate=30 \
-    -f lavfi -i sine=frequency=440:duration=90 \
-    -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest "$OUT/pip-test.mp4" \
+    -f lavfi -i testsrc2=duration=60:size=854x480:rate=20 \
+    -f lavfi -i sine=frequency=440:duration=60 \
+    -c:v libx264 -pix_fmt yuv420p -preset veryfast -crf 30 -c:a aac -shortest "$OUT/pip-test.mp4" \
     || note "seed_fail: ffmpeg could not generate the test video"
 fi
 [ -f "$OUT/pip-test.mp4" ] || { note "seed_fail: pip-test.mp4 missing"; note "done (aborted)"; cat "$SUMMARY"; exit 0; }
@@ -80,7 +80,17 @@ start_player() {
   # Belt and braces: if the media permission dialog is up despite
   # the grant, allow it (run 1 showed the dialog blocking the list).
   if tap_by_label "Allow all"; then sleep 2; fi
-  if ! tap_by_label "pip-test"; then
+  # Run 3: S1 (first launches after the seeding reboot) failed
+  # while identical S4 launches ~40 s later succeeded, with the
+  # permission granted and the file present throughout. The row
+  # simply appears late on a cold post-reboot emulator, so poll
+  # for it instead of assuming fixed sleeps are enough.
+  local found=1
+  for _ in $(seq 1 12); do
+    if tap_by_label "pip-test"; then found=0; break; fi
+    sleep 5
+  done
+  if [ "$found" -ne 0 ]; then
     # Run 2: the library rendered but showed 0 videos while the
     # shell-side MediaStore query saw the row. Try the library's
     # own refresh button once, then capture diagnostics that
