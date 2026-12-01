@@ -1,0 +1,88 @@
+name: pip-devserver
+
+# Long-lived dev server for the PiP investigation (Yosuke, 2026-12-01):
+# a runner that boots an emulator, seeds the app, and then stays
+# alive for hours while mio drives it one-way over tailcat SSH
+# (near-interactive, stateful — unlike the pip-lab batch workflow).
+#
+# Isolation: dispatch-only, pip-lab branch only, debug build, no
+# signing secrets, no release. Access is gated by mio's SSH public
+# key (baked into devserver.sh); the tailcat address is delivered
+# as an artifact, not printed to the log.
+on:
+  workflow_dispatch:
+    inputs:
+      lifetime_minutes:
+        description: "Keep-alive minutes (job cap is ~355)"
+        default: "300"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pip-devserver
+  cancel-in-progress: true
+
+jobs:
+  devserver:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Android SDK platform 35 (only if missing)
+        run: |
+          if [ -d "$ANDROID_HOME/platforms/android-35" ] && [ -d "$ANDROID_HOME/build-tools/35.0.0" ]; then
+            echo "platforms;android-35 and build-tools;35.0.0 already present; skipping."
+          else
+            SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+            yes | "$SDKMANAGER" --licenses > /dev/null || true
+            "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+          fi
+      - name: Install ffmpeg and generate the seed video
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          mkdir -p pip-lab-results
+          ffmpeg -v error -y \
+            -f lavfi -i testsrc2=duration=60:size=854x480:rate=20 \
+            -f lavfi -i sine=frequency=440:duration=60 \
+            -c:v libx264 -pix_fmt yuv420p -preset veryfast -crf 30 -c:a aac -shortest pip-lab-results/pip-test.mp4
+          ls -l pip-lab-results/pip-test.mp4
+      - name: Build debug APK (lab only)
+        run: ./gradlew assembleDebug --stacktrace
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install system image and create AVD
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "emulator" "system-images;android-35;google_apis;x86_64"
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
+            --force -n piplab -k "system-images;android-35;google_apis;x86_64" --device pixel_6
+      - name: Boot emulator in background
+        run: |
+          nohup "$ANDROID_HOME/emulator/emulator" -avd piplab \
+            -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save \
+            > emulator.log 2>&1 &
+          "$ANDROID_HOME/platform-tools/adb" wait-for-device
+          until [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed | tr -d '\r')" = "1" ]; do sleep 3; done
+          echo "emulator booted"
+      - name: Seed app and start tailcat SSH
+        run: bash scripts/pip-lab/devserver.sh
+      - name: Deliver tailcat address as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tailcat-address
+          path: tailcat-addr.txt
+          if-no-files-found: error
+      - name: Keep alive
+        run: |
+          echo "devserver alive; tailcat SSH is the drive path"
+          sleep $(( ${{ inputs.lifetime_minutes }} * 60 ))
