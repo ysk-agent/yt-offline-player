@@ -2,6 +2,7 @@ package dev.moriya.ytplayer.player
 
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -44,6 +45,10 @@ class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
 
+    /** The current player; swapped by [rebuildPlayer] when the
+     * silence parameters change (they are constructor-only). */
+    private var exoPlayer: ExoPlayer? = null
+
     /**
      * Set while a per-channel remembered speed is being applied,
      * so the parameters listener does not record the application
@@ -54,29 +59,44 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-        // Silence skipping (Yosuke, 2026-11-30): silent stretches
-        // of 1.5 s or more collapse in the audio sink, so a
-        // video's silent tail no longer has to play out before
-        // autoplay moves on — and dead air inside talk videos
-        // tightens too.
-        //
-        // v0.2.11 (A/V desync fix): the processor must be the
-        // processor chain's DESIGNATED silence processor, not a
-        // user processor passed to setAudioProcessors. The sink
-        // maps playout position to media position using only the
-        // designated processor's skipped-frame count; a user
-        // processor's trims were invisible to that mapping, so
-        // the clock (and the video synced to it) fell behind the
-        // audible audio by every trimmed stretch. The custom
-        // parameters are kept by constructing the chain directly.
+        val player = buildPlayer(prefs)
+        exoPlayer = player
+        attachListeners(player, prefs)
+        // The UI's silence controls reach the current player
+        // through SilenceSkip: on/off flips the sink-native flag
+        // on whichever player is current, and a threshold change
+        // rebuilds the player with the new parameters.
+        SilenceSkip.applier = { enabled ->
+            exoPlayer?.setSkipSilenceEnabled(enabled)
+        }
+        SilenceSkip.reconfigurer = { rebuildPlayer() }
+        mediaSession = MediaSession.Builder(this, player)
+            .setCallback(SessionCallback())
+            .build()
+        updateButtonPreferences(player.playbackParameters.speed)
+        restoreQueue(player, prefs)
+    }
+
+    /**
+     * Builds a player whose audio sink carries the silence
+     * processor as the chain's DESIGNATED silence processor
+     * (v0.2.11: a user processor's trims are invisible to the
+     * sink's position mapping and desync audio from video).
+     * The processor's parameters come from [prefs] — the UI's
+     * threshold controls write them there and trigger
+     * [rebuildPlayer], since the parameters are
+     * constructor-only.
+     */
+    private fun buildPlayer(prefs: SharedPreferences): ExoPlayer {
         val silenceProcessor = SilenceSkippingAudioProcessor(
-            /* minimumSilenceDurationUs = */ SILENCE_MIN_US,
+            /* minimumSilenceDurationUs = */
+            prefs.getLong(KEY_SILENCE_MIN_MS, DEFAULT_SILENCE_MIN_MS) * 1_000L,
             /* silenceRetentionRatio = */ 0.1f,
             /* maxSilenceToKeepDurationUs = */ 500_000L,
             /* minVolumeToKeepPercentageWhenMuting = */
             SilenceSkippingAudioProcessor.DEFAULT_MIN_VOLUME_TO_KEEP_PERCENTAGE,
             /* silenceThresholdLevel = */
-            SilenceSkippingAudioProcessor.DEFAULT_SILENCE_THRESHOLD_LEVEL,
+            prefs.getInt(KEY_SILENCE_LEVEL, DEFAULT_SILENCE_LEVEL),
         )
         val processorChain = DefaultAudioSink.DefaultAudioProcessorChain(
             /* audioProcessors = */ emptyArray<AudioProcessor>(),
@@ -103,10 +123,14 @@ class PlaybackService : MediaSessionService() {
         // sink-native skip-silence flag (the UI toggle follows
         // the same path via SilenceSkip).
         player.setSkipSilenceEnabled(prefs.getBoolean(KEY_SILENCE_SKIP, true))
-        SilenceSkip.applier = { enabled -> player.setSkipSilenceEnabled(enabled) }
-        // The chosen rate persists across restarts (yt-client does the
-        // same with its user rate) and is re-applied to the player here.
+        // The chosen rate persists across restarts (yt-client
+        // does the same with its user rate) and is re-applied
+        // to the player here.
         player.setPlaybackSpeed(prefs.getFloat(KEY_SPEED, 1.0f))
+        return player
+    }
+
+    private fun attachListeners(player: ExoPlayer, prefs: SharedPreferences) {
         player.addListener(object : Player.Listener {
             override fun onPlaybackParametersChanged(params: PlaybackParameters) {
                 // The notification's speed button always shows
@@ -205,10 +229,10 @@ class PlaybackService : MediaSessionService() {
                 )
             }
         })
-        mediaSession = MediaSession.Builder(this, player)
-            .setCallback(SessionCallback())
-            .build()
-        updateButtonPreferences(player.playbackParameters.speed)
+    }
+
+    /** Restores the persisted queue onto the first player. */
+    private fun restoreQueue(player: ExoPlayer, prefs: SharedPreferences) {
         val savedIds = prefs.getString(KEY_QUEUE, null)
             ?.split(",")
             ?.mapNotNull { it.toLongOrNull() }
@@ -248,6 +272,45 @@ class PlaybackService : MediaSessionService() {
                 }
             }.start()
         }
+    }
+
+    /**
+     * Swaps in a freshly built player (the silence parameters
+     * currently in prefs), preserving the timeline, position,
+     * play state and speed. MediaSession.setPlayer keeps every
+     * controller (UI, notification) attached to the same
+     * session, so the swap is invisible outside a brief
+     * re-buffer.
+     */
+    private fun rebuildPlayer() {
+        val session = mediaSession ?: return
+        val old = exoPlayer ?: return
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val items = (0 until old.mediaItemCount).map {
+            old.getMediaItemAt(it)
+        }
+        val index = old.currentMediaItemIndex
+        val position = old.currentPosition
+        val playWhenReady = old.playWhenReady
+        val speed = old.playbackParameters.speed
+        val fresh = buildPlayer(prefs)
+        attachListeners(fresh, prefs)
+        if (items.isNotEmpty()) {
+            fresh.setMediaItems(items, index, position)
+            fresh.prepare()
+        }
+        fresh.setPlaybackSpeed(speed)
+        fresh.playWhenReady = playWhenReady
+        exoPlayer = fresh
+        session.setPlayer(fresh)
+        updateButtonPreferences(speed)
+        old.release()
+        PipLog.i(
+            "rebuildPlayer: minMs=" +
+                prefs.getLong(KEY_SILENCE_MIN_MS, DEFAULT_SILENCE_MIN_MS) +
+                " level=" +
+                prefs.getInt(KEY_SILENCE_LEVEL, DEFAULT_SILENCE_LEVEL),
+        )
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
@@ -360,6 +423,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         SilenceSkip.applier = null
+        SilenceSkip.reconfigurer = null
         mediaSession?.run {
             player.release()
             release()
@@ -378,7 +442,11 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_CYCLE_SPEED = "dev.moriya.ytplayer.action.CYCLE_SPEED"
 
         const val KEY_SILENCE_SKIP = "silence_skip"
-        const val SILENCE_MIN_US = 1_500_000L
+        const val KEY_SILENCE_MIN_MS = "silence_min_ms"
+        const val KEY_SILENCE_LEVEL = "silence_level"
+        const val DEFAULT_SILENCE_MIN_MS = 1_500L
+        // == SilenceSkippingAudioProcessor.DEFAULT_SILENCE_THRESHOLD_LEVEL
+        const val DEFAULT_SILENCE_LEVEL = 1024
 
         fun channelKey(channel: String) = "speed_ch:$channel"
 

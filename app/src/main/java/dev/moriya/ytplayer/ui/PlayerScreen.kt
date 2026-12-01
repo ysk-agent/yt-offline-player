@@ -268,6 +268,23 @@ fun PlayerScreen(
                 .getBoolean("silence_skip", true)
         )
     }
+    // Silence thresholds (Yosuke, 2026-12-01): how long a
+    // stretch must stay quiet before it is cut, and how quiet
+    // counts as silence. Both persist in the same prefs; a
+    // change rebuilds the service's player with the new
+    // processor parameters via SilenceSkip.reconfigure().
+    var silenceMinMs by remember {
+        mutableLongStateOf(
+            uiContext.getSharedPreferences("ytplayer", android.content.Context.MODE_PRIVATE)
+                .getLong("silence_min_ms", 1_500L)
+        )
+    }
+    var silenceLevel by remember {
+        mutableIntStateOf(
+            uiContext.getSharedPreferences("ytplayer", android.content.Context.MODE_PRIVATE)
+                .getInt("silence_level", 1024)
+        )
+    }
     var countdownNextId by remember { mutableStateOf<Long?>(null) }
     var countdownLeft by remember { mutableFloatStateOf(0f) }
     var countdownArmedFor by remember { mutableLongStateOf(-1L) }
@@ -1145,6 +1162,22 @@ fun PlayerScreen(
                 // through Player.setSkipSilenceEnabled, and the
                 // sink drains and re-applies its pipeline itself.
             },
+            silenceMinMs = silenceMinMs,
+            onSilenceMinChange = { ms ->
+                silenceMinMs = ms
+                uiContext.getSharedPreferences(
+                    "ytplayer", android.content.Context.MODE_PRIVATE,
+                ).edit().putLong("silence_min_ms", ms).apply()
+                dev.moriya.ytplayer.player.SilenceSkip.reconfigure()
+            },
+            silenceLevel = silenceLevel,
+            onSilenceLevelChange = { level ->
+                silenceLevel = level
+                uiContext.getSharedPreferences(
+                    "ytplayer", android.content.Context.MODE_PRIVATE,
+                ).edit().putInt("silence_level", level).apply()
+                dev.moriya.ytplayer.player.SilenceSkip.reconfigure()
+            },
             onJump = { id ->
                 val idx = queueOrder.indexOf(id)
                 if (idx >= 0) {
@@ -1297,6 +1330,10 @@ private fun QueueSheet(
     onAutoplayChange: (Boolean) -> Unit,
     silenceSkip: Boolean,
     onSilenceSkipChange: (Boolean) -> Unit,
+    silenceMinMs: Long,
+    onSilenceMinChange: (Long) -> Unit,
+    silenceLevel: Int,
+    onSilenceLevelChange: (Int) -> Unit,
     onJump: (Long) -> Unit,
     onRemove: (Long) -> Unit,
     onMove: (Int, Int) -> Unit,
@@ -1327,7 +1364,7 @@ private fun QueueSheet(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                "無音区間をスキップ（1.5秒以上）",
+                "無音区間をスキップ",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f),
             )
@@ -1335,6 +1372,52 @@ private fun QueueSheet(
                 checked = silenceSkip,
                 onCheckedChange = onSilenceSkipChange,
             )
+        }
+        if (silenceSkip) {
+            Text(
+                "無音とみなす長さ",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, top = 4.dp),
+            )
+            Row(
+                Modifier.fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf(500L to "0.5秒", 1_000L to "1秒", 1_500L to "1.5秒",
+                    2_000L to "2秒", 3_000L to "3秒", 5_000L to "5秒",
+                ).forEach { (ms, label) ->
+                    androidx.compose.material3.FilterChip(
+                        selected = silenceMinMs == ms,
+                        onClick = { onSilenceMinChange(ms) },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            Text(
+                "無音とみなす音量",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, top = 4.dp),
+            )
+            Row(
+                Modifier.fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf(512 to "-36dB", 1024 to "-30dB",
+                    2048 to "-24dB", 4096 to "-18dB",
+                ).forEach { (level, label) ->
+                    androidx.compose.material3.FilterChip(
+                        selected = silenceLevel == level,
+                        onClick = { onSilenceLevelChange(level) },
+                        label = { Text(label) },
+                    )
+                }
+            }
         }
         val listState = rememberLazyListState()
         val orderLatest by rememberUpdatedState(order)

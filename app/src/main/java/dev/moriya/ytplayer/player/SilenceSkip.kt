@@ -24,7 +24,21 @@ object SilenceSkip {
     @Volatile
     var applier: ((Boolean) -> Unit)? = null
 
+    /**
+     * Installed by the service: rebuilds the player with the
+     * silence parameters currently in SharedPreferences (the
+     * processor's duration/level parameters are constructor-only,
+     * so a threshold change is applied by swapping in a freshly
+     * built player, preserving queue, position and speed).
+     */
+    @Volatile
+    var reconfigurer: (() -> Unit)? = null
+
     fun setEnabled(enabled: Boolean) {
         applier?.invoke(enabled)
+    }
+
+    fun reconfigure() {
+        reconfigurer?.invoke()
     }
 }
