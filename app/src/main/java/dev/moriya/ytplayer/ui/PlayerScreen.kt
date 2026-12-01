@@ -155,9 +155,8 @@ fun PlayerScreen(
     audioOnly: Boolean,
     onAudioOnlyChange: (Boolean) -> Unit,
     onEnterPip: () -> Unit,
-    liked: Boolean,
-    likedCount: Int,
-    onSetLiked: (Boolean, Long, Double) -> Unit,
+    likedIds: Set<Long>,
+    onSetLiked: (VideoEntity, Boolean, Long, Double) -> Unit,
     events: List<dev.moriya.ytplayer.data.SignalEventEntity>,
     onEnsureCandidates: (VideoEntity) -> Unit,
     onSelectTag: (VideoEntity, String, Int, String?) -> Unit,
@@ -174,6 +173,12 @@ fun PlayerScreen(
 ) {
     var currentId by remember { mutableLongStateOf(video.mediaId) }
     val current = queue.firstOrNull { it.mediaId == currentId } ?: video
+    // Like state follows the CURRENT video, not the one the player
+    // was opened with: deriving it from the start video left the
+    // heart showing (and recording against) the first video after
+    // a transition (Yosuke's report, 2026-12-01).
+    val liked = current.mediaId in likedIds
+    val likedCount = likedIds.size
     // The live play order (mediaIds), mirroring the player's
     // timeline. The queue sheet edits this; loadQueue resets it.
     var queueOrder by remember { mutableStateOf<List<Long>>(emptyList()) }
@@ -1008,6 +1013,7 @@ fun PlayerScreen(
                         IconButton(
                             onClick = {
                                 onSetLiked(
+                                    current,
                                     !liked,
                                     positionMs,
                                     if (durationMs > 0) {

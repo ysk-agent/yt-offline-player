@@ -477,10 +477,9 @@ private fun PlayerRoot(
         audioOnly = audioOnly,
         onAudioOnlyChange = onAudioOnlyChange,
         onEnterPip = onEnterPip,
-        liked = entry.mediaId in likedIds,
-        likedCount = likedIds.size,
-        onSetLiked = { value, pos, frac ->
-            viewModel.setLiked(entry, pos, frac, value)
+        likedIds = likedIds,
+        onSetLiked = { entity, value, pos, frac ->
+            viewModel.setLiked(entity, pos, frac, value)
         },
         events = signalEvents,
         onEnsureCandidates = { entity -> viewModel.ensureCandidates(entity) },
