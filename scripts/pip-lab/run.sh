@@ -50,8 +50,7 @@ adb shell pm grant "$PKG" android.permission.READ_MEDIA_VIDEO >/dev/null 2>&1 ||
 adb shell content query --uri content://media/external/video/media \
   --projection _id:relative_path > "$OUT/media-query.txt" 2>&1 || true
 
-MEDIA_ID="$(adb shell content query --uri content://media/external/video/media \
-  --projection _id --where "relative_path LIKE 'Movies/YT Offline/%'" 2>/dev/null \
+MEDIA_ID="$(grep 'Movies/YT Offline' "$OUT/media-query.txt" 2>/dev/null \
   | grep -o '_id=[0-9]*' | head -1 | cut -d= -f2)"
 note "media_id=${MEDIA_ID:-unknown}"
 
@@ -81,7 +80,22 @@ start_player() {
   # Belt and braces: if the media permission dialog is up despite
   # the grant, allow it (run 1 showed the dialog blocking the list).
   if tap_by_label "Allow all"; then sleep 2; fi
-  tap_by_label "pip-test" || { note "setup_fail: video row not found"; return 1; }
+  if ! tap_by_label "pip-test"; then
+    # Run 2: the library rendered but showed 0 videos while the
+    # shell-side MediaStore query saw the row. Try the library's
+    # own refresh button once, then capture diagnostics that
+    # separate permission state from MediaStore visibility.
+    tap_by_label "更新" || true
+    sleep 3
+    tap_by_label "pip-test" || {
+      note "setup_fail: video row not found"
+      adb shell dumpsys package "$PKG" > "$OUT/diag-package.txt" 2>&1
+      adb shell cmd appops get "$PKG" > "$OUT/diag-appops.txt" 2>&1
+      adb shell "ls -lR '/sdcard/Movies'" > "$OUT/diag-ls.txt" 2>&1
+      adb logcat -d > "$OUT/diag-logcat.txt" 2>&1
+      return 1
+    }
+  fi
   wait_player || { note "setup_fail: PlayerActivity not foreground"; return 1; }
   sleep 4 # let playback start and pipContext arrive
   return 0
