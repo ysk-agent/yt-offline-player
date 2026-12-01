@@ -13,9 +13,11 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioProcessor
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
+import androidx.media3.exoplayer.audio.SonicAudioProcessor
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -56,8 +58,17 @@ class PlaybackService : MediaSessionService() {
         // of 1.5 s or more collapse in the audio sink, so a
         // video's silent tail no longer has to play out before
         // autoplay moves on — and dead air inside talk videos
-        // tightens too. The UI toggle flips it live through
-        // SilenceSkip; the persisted choice is applied here.
+        // tightens too.
+        //
+        // v0.2.11 (A/V desync fix): the processor must be the
+        // processor chain's DESIGNATED silence processor, not a
+        // user processor passed to setAudioProcessors. The sink
+        // maps playout position to media position using only the
+        // designated processor's skipped-frame count; a user
+        // processor's trims were invisible to that mapping, so
+        // the clock (and the video synced to it) fell behind the
+        // audible audio by every trimmed stretch. The custom
+        // parameters are kept by constructing the chain directly.
         val silenceProcessor = SilenceSkippingAudioProcessor(
             /* minimumSilenceDurationUs = */ SILENCE_MIN_US,
             /* silenceRetentionRatio = */ 0.1f,
@@ -66,10 +77,12 @@ class PlaybackService : MediaSessionService() {
             SilenceSkippingAudioProcessor.DEFAULT_MIN_VOLUME_TO_KEEP_PERCENTAGE,
             /* silenceThresholdLevel = */
             SilenceSkippingAudioProcessor.DEFAULT_SILENCE_THRESHOLD_LEVEL,
-        ).apply {
-            setEnabled(prefs.getBoolean(KEY_SILENCE_SKIP, true))
-        }
-        SilenceSkip.processor = silenceProcessor
+        )
+        val processorChain = DefaultAudioSink.DefaultAudioProcessorChain(
+            /* audioProcessors = */ emptyArray<AudioProcessor>(),
+            /* silenceSkippingAudioProcessor = */ silenceProcessor,
+            /* sonicAudioProcessor = */ SonicAudioProcessor(),
+        )
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
                 context: Context,
@@ -80,12 +93,17 @@ class PlaybackService : MediaSessionService() {
                 .setEnableAudioTrackPlaybackParams(
                     enableAudioTrackPlaybackParams
                 )
-                .setAudioProcessors(arrayOf(silenceProcessor))
+                .setAudioProcessorChain(processorChain)
                 .build()
         }
         val player = ExoPlayer.Builder(this)
             .setRenderersFactory(renderersFactory)
             .build()
+        // The persisted on/off choice goes through the player's
+        // sink-native skip-silence flag (the UI toggle follows
+        // the same path via SilenceSkip).
+        player.setSkipSilenceEnabled(prefs.getBoolean(KEY_SILENCE_SKIP, true))
+        SilenceSkip.applier = { enabled -> player.setSkipSilenceEnabled(enabled) }
         // The chosen rate persists across restarts (yt-client does the
         // same with its user rate) and is re-applied to the player here.
         player.setPlaybackSpeed(prefs.getFloat(KEY_SPEED, 1.0f))
@@ -341,7 +359,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
-        SilenceSkip.processor = null
+        SilenceSkip.applier = null
         mediaSession?.run {
             player.release()
             release()

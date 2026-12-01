@@ -13,8 +13,8 @@ android {
         applicationId 'dev.moriya.ytplayer'
         minSdk 26
         targetSdk 35
-        versionCode 26
-        versionName '0.2.10'
+        versionCode 27
+        versionName '0.2.11'
     }
 
     // Pinned signing key: CI decodes the keystore from the SIGNING_KEYSTORE_B64
