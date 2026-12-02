@@ -281,9 +281,24 @@ fun PlayerScreen(
     }
     var silenceLevel by remember {
         mutableIntStateOf(
-            uiContext.getSharedPreferences("ytplayer", android.content.Context.MODE_PRIVATE)
-                .getInt("silence_level", 1024)
+            // The stored value may still be a v0.2.12 absolute
+            // PCM level; SilenceParams maps it to a margin.
+            dev.moriya.ytplayer.player.SilenceParams.marginDbForStored(
+                uiContext.getSharedPreferences(
+                    "ytplayer", android.content.Context.MODE_PRIVATE,
+                ).getInt("silence_level", 1024),
+            )
         )
+    }
+    // One switch for silence skipping, shared by the player
+    // screen's own button and the queue sheet's toggle so both
+    // always show and change the same state.
+    val applySilenceSkip: (Boolean) -> Unit = { enabled ->
+        silenceSkip = enabled
+        uiContext.getSharedPreferences(
+            "ytplayer", android.content.Context.MODE_PRIVATE,
+        ).edit().putBoolean("silence_skip", enabled).apply()
+        dev.moriya.ytplayer.player.SilenceSkip.setEnabled(enabled)
     }
     var countdownNextId by remember { mutableStateOf<Long?>(null) }
     var countdownLeft by remember { mutableFloatStateOf(0f) }
@@ -666,6 +681,17 @@ fun PlayerScreen(
                 IconButton(onClick = onEnterPip, enabled = !audioOnly) {
                     Icon(Icons.Filled.PictureInPictureAlt, contentDescription = "PiP")
                 }
+                IconButton(onClick = { applySilenceSkip(!silenceSkip) }) {
+                    Icon(
+                        Icons.Filled.VolumeOff,
+                        contentDescription = "無音カット",
+                        tint = if (silenceSkip) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                    )
+                }
                 IconButton(onClick = { showQueue = true }) {
                     Icon(Icons.Filled.PlaylistPlay, contentDescription = "キュー")
                 }
@@ -761,6 +787,20 @@ fun PlayerScreen(
                 modifier = Modifier.size(40.dp),
             ) {
                 Icon(Icons.Filled.PictureInPictureAlt, contentDescription = "PiP")
+            }
+            IconButton(
+                onClick = { applySilenceSkip(!silenceSkip) },
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(
+                    Icons.Filled.VolumeOff,
+                    contentDescription = "無音カット",
+                    tint = if (silenceSkip) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                )
             }
             IconButton(
                 onClick = { player.seekToPreviousMediaItem() },
@@ -1152,16 +1192,7 @@ fun PlayerScreen(
                 ).edit().putBoolean("autoplay_countdown", enabled).apply()
             },
             silenceSkip = silenceSkip,
-            onSilenceSkipChange = { enabled ->
-                silenceSkip = enabled
-                uiContext.getSharedPreferences(
-                    "ytplayer", android.content.Context.MODE_PRIVATE,
-                ).edit().putBoolean("silence_skip", enabled).apply()
-                dev.moriya.ytplayer.player.SilenceSkip.setEnabled(enabled)
-                // No flush seek needed: the toggle now goes
-                // through Player.setSkipSilenceEnabled, and the
-                // sink drains and re-applies its pipeline itself.
-            },
+            onSilenceSkipChange = applySilenceSkip,
             silenceMinMs = silenceMinMs,
             onSilenceMinChange = { ms ->
                 silenceMinMs = ms
@@ -1386,18 +1417,17 @@ private fun QueueSheet(
                     .padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                listOf(500L to "0.5秒", 1_000L to "1秒", 1_500L to "1.5秒",
-                    2_000L to "2秒", 3_000L to "3秒", 5_000L to "5秒",
-                ).forEach { (ms, label) ->
-                    androidx.compose.material3.FilterChip(
-                        selected = silenceMinMs == ms,
-                        onClick = { onSilenceMinChange(ms) },
-                        label = { Text(label) },
-                    )
-                }
+                dev.moriya.ytplayer.player.SilenceParams.DURATION_OPTIONS
+                    .forEach { (ms, label) ->
+                        androidx.compose.material3.FilterChip(
+                            selected = silenceMinMs == ms,
+                            onClick = { onSilenceMinChange(ms) },
+                            label = { Text(label) },
+                        )
+                    }
             }
             Text(
-                "無音とみなす音量",
+                "無音とみなすしきい値（ノイズフロア相対）",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 16.dp, top = 4.dp),
@@ -1408,15 +1438,14 @@ private fun QueueSheet(
                     .padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                listOf(512 to "-36dB", 1024 to "-30dB",
-                    2048 to "-24dB", 4096 to "-18dB",
-                ).forEach { (level, label) ->
-                    androidx.compose.material3.FilterChip(
-                        selected = silenceLevel == level,
-                        onClick = { onSilenceLevelChange(level) },
-                        label = { Text(label) },
-                    )
-                }
+                dev.moriya.ytplayer.player.SilenceParams.MARGIN_OPTIONS
+                    .forEach { (level, label) ->
+                        androidx.compose.material3.FilterChip(
+                            selected = silenceLevel == level,
+                            onClick = { onSilenceLevelChange(level) },
+                            label = { Text(label) },
+                        )
+                    }
             }
         }
         val listState = rememberLazyListState()

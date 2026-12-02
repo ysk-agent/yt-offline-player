@@ -14,11 +14,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
-import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
-import androidx.media3.exoplayer.audio.SonicAudioProcessor
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -88,21 +85,20 @@ class PlaybackService : MediaSessionService() {
      * constructor-only.
      */
     private fun buildPlayer(prefs: SharedPreferences): ExoPlayer {
-        val silenceProcessor = SilenceSkippingAudioProcessor(
-            /* minimumSilenceDurationUs = */
-            prefs.getLong(KEY_SILENCE_MIN_MS, DEFAULT_SILENCE_MIN_MS) * 1_000L,
-            /* silenceRetentionRatio = */ 0.1f,
-            /* maxSilenceToKeepDurationUs = */ 500_000L,
-            /* minVolumeToKeepPercentageWhenMuting = */
-            SilenceSkippingAudioProcessor.DEFAULT_MIN_VOLUME_TO_KEEP_PERCENTAGE,
-            /* silenceThresholdLevel = */
-            prefs.getInt(KEY_SILENCE_LEVEL, DEFAULT_SILENCE_LEVEL).toShort(),
+        // Adaptive silence detection (v0.2.13): the noise
+        // floor is estimated from the recent audio itself and
+        // the cut threshold is floor + margin, replacing the
+        // fixed absolute dB level — quiet speech in a quiet
+        // recording was cut, and pauses in a noisy recording
+        // were never detected, under the fixed threshold.
+        val silenceProcessor = AdaptiveSilenceProcessor(
+            minimumSilenceDurationUs =
+                prefs.getLong(KEY_SILENCE_MIN_MS, DEFAULT_SILENCE_MIN_MS) * 1_000L,
+            marginDb = SilenceParams.marginDbForStored(
+                prefs.getInt(KEY_SILENCE_LEVEL, DEFAULT_SILENCE_LEVEL),
+            ).toFloat(),
         )
-        val processorChain = DefaultAudioSink.DefaultAudioProcessorChain(
-            /* audioProcessors = */ emptyArray<AudioProcessor>(),
-            /* silenceSkippingAudioProcessor = */ silenceProcessor,
-            /* sonicAudioProcessor = */ SonicAudioProcessor(),
-        )
+        val processorChain = AdaptiveAudioProcessorChain(silenceProcessor)
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
                 context: Context,
@@ -442,10 +438,11 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_CYCLE_SPEED = "dev.moriya.ytplayer.action.CYCLE_SPEED"
 
         const val KEY_SILENCE_SKIP = "silence_skip"
-        const val KEY_SILENCE_MIN_MS = "silence_min_ms"
-        const val KEY_SILENCE_LEVEL = "silence_level"
+        const val KEY_SILENCE_MIN_MS = SilenceParams.KEY_MIN_MS
+        const val KEY_SILENCE_LEVEL = SilenceParams.KEY_LEVEL
         const val DEFAULT_SILENCE_MIN_MS = 1_500L
-        // == SilenceSkippingAudioProcessor.DEFAULT_SILENCE_THRESHOLD_LEVEL
+        // Legacy absolute level (v0.2.12); SilenceParams maps
+        // it onto the margin scale.
         const val DEFAULT_SILENCE_LEVEL = 1024
 
         fun channelKey(channel: String) = "speed_ch:$channel"
