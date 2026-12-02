@@ -75,11 +75,17 @@ class SilenceTrimCoreTest {
     @Test
     fun floorAdaptsSoPausesInNoisyAudioAreDetected() {
         val f = Feeder(core())
-        // A noisy recording: its "silence" sits at -25 dBFS,
-        // above any sane fixed threshold. Feeding it as sound
-        // teaches the floor estimator (clamped at -30), after
-        // which the same level counts as silence.
-        f.feed(-25f, 600)
+        // A noisy recording: its pauses sit at -25 dBFS, above
+        // any sane fixed threshold, with speech at -10 dBFS.
+        // Feeding that mix teaches the floor estimator
+        // (10th percentile -> the pause level, clamped at -30),
+        // after which a pause with no speech blips is detected
+        // and trimmed. (A constant -25 stream would itself be
+        // the floor and indistinguishable from a pause.)
+        repeat(60) {
+            f.feed(-25f, 9)
+            f.feed(-10f, 1)
+        }
         assertTrue(f.core.floorDb <= -30f)
         val emittedBefore = f.emitted.size
         val skippedBefore = f.core.skippedChunks
