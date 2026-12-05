@@ -87,6 +87,13 @@ class PlayerActivity : ComponentActivity() {
             val p = controller ?: return
             when (intent.action) {
                 ACTION_PIP_TOGGLE -> if (p.isPlaying) p.pause() else p.play()
+                ACTION_PIP_REWIND10 ->
+                    p.seekTo((p.currentPosition - 10_000L).coerceAtLeast(0L))
+                ACTION_PIP_FORWARD10 -> {
+                    val target = p.currentPosition + 10_000L
+                    val duration = p.duration
+                    p.seekTo(if (duration > 0) target.coerceAtMost(duration) else target)
+                }
                 ACTION_PIP_SPEED -> p.setPlaybackSpeed(nextRate(p.playbackParameters.speed))
                 ACTION_PIP_MINIMIZE -> {
                     // Minimize = audio-only mode: the video track is
@@ -124,6 +131,8 @@ class PlayerActivity : ComponentActivity() {
             pipReceiver,
             IntentFilter().apply {
                 addAction(ACTION_PIP_TOGGLE)
+                addAction(ACTION_PIP_REWIND10)
+                addAction(ACTION_PIP_FORWARD10)
                 addAction(ACTION_PIP_SPEED)
                 addAction(ACTION_PIP_MINIMIZE)
             },
@@ -310,9 +319,13 @@ class PlayerActivity : ComponentActivity() {
         )
 
     /** PiP params: aspect ratio, source rect, auto-enter, and the
-     *  actions (play/pause, the speed button whose icon is the
-     *  current rate drawn as text — the yt-client design — and
-     *  minimize to audio-only). */
+     *  actions (-10s, play/pause, +10s, the speed button whose
+     *  icon is the current rate drawn as text — the yt-client
+     *  design — and minimize to audio-only). The seek buttons
+     *  exist because the PiP window's touches belong to the
+     *  system (tap = menu, double-tap = resize), so the
+     *  double-tap seek zones of the full player cannot work
+     *  in PiP; menu actions are the only route (2026-12-05). */
     private fun buildPipParams(): PictureInPictureParams {
         val builder = PictureInPictureParams.Builder()
         if (videoWidth > 0 && videoHeight > 0) {
@@ -343,10 +356,22 @@ class PlayerActivity : ComponentActivity() {
             )
             val speed = p.playbackParameters.speed
             val speedAction = RemoteAction(
-                Icon.createWithBitmap(rateIconBitmap(speed)),
+                Icon.createWithBitmap(textIconBitmap("${formatRate(speed)}x")),
                 "速度 ${formatRate(speed)}x",
                 "速度 ${formatRate(speed)}x",
                 pipPendingIntent(ACTION_PIP_SPEED, 2),
+            )
+            val rewind = RemoteAction(
+                Icon.createWithBitmap(textIconBitmap("-10")),
+                "10秒戻る",
+                "10秒戻る",
+                pipPendingIntent(ACTION_PIP_REWIND10, 4),
+            )
+            val forward = RemoteAction(
+                Icon.createWithBitmap(textIconBitmap("+10")),
+                "10秒進む",
+                "10秒進む",
+                pipPendingIntent(ACTION_PIP_FORWARD10, 5),
             )
             val minimize = RemoteAction(
                 Icon.createWithBitmap(minimizeIconBitmap()),
@@ -354,7 +379,9 @@ class PlayerActivity : ComponentActivity() {
                 "音声のみ",
                 pipPendingIntent(ACTION_PIP_MINIMIZE, 3),
             )
-            builder.setActions(listOf(toggle, speedAction, minimize))
+            builder.setActions(
+                listOf(rewind, toggle, forward, speedAction, minimize)
+            )
         }
         return builder.build()
     }
@@ -385,12 +412,11 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    /** The rate drawn as text on a transparent bitmap (PiP action icon). */
-    private fun rateIconBitmap(rate: Float): Bitmap {
+    /** A label drawn as text on a transparent bitmap (PiP action icon). */
+    private fun textIconBitmap(label: String): Bitmap {
         val size = 144
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        val label = "${formatRate(rate)}x"
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = android.graphics.Color.WHITE
             textAlign = Paint.Align.CENTER
@@ -424,6 +450,8 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_ENTER_PIP = "dev.moriya.ytplayer.extra.ENTER_PIP"
 
         private const val ACTION_PIP_TOGGLE = "dev.moriya.ytplayer.action.PIP_TOGGLE"
+        private const val ACTION_PIP_REWIND10 = "dev.moriya.ytplayer.action.PIP_REWIND10"
+        private const val ACTION_PIP_FORWARD10 = "dev.moriya.ytplayer.action.PIP_FORWARD10"
         private const val ACTION_PIP_SPEED = "dev.moriya.ytplayer.action.PIP_SPEED"
         private const val ACTION_PIP_MINIMIZE = "dev.moriya.ytplayer.action.PIP_MINIMIZE"
 
