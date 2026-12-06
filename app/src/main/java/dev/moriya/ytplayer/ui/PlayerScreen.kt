@@ -78,6 +78,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -497,13 +498,26 @@ fun PlayerScreen(
     }
 
     val inPipLatest by rememberUpdatedState(inPip)
+
+    // Smooth seek bar: position follows the frame clock instead
+    // of the 500 ms poll below (which made the thumb jump in
+    // half-second steps — 900 ms of content per step at 1.8x).
+    // MediaController.currentPosition interpolates locally, so
+    // per-frame reads are smooth and cheap. The loop suspends
+    // on its own when no frames are produced (backgrounded).
     LaunchedEffect(player) {
         while (true) {
+            withFrameMillis { }
             if (!scrubbing) {
                 positionMs = player.currentPosition
-                if (player.duration > 0) durationMs = player.duration
             }
             bufferedMs = player.bufferedPosition
+        }
+    }
+
+    LaunchedEffect(player) {
+        while (true) {
+            if (!scrubbing && player.duration > 0) durationMs = player.duration
             // The speed display follows the player's actual speed, so the
             // UI can only claim a speed that is really in effect.
             speed = player.playbackParameters.speed

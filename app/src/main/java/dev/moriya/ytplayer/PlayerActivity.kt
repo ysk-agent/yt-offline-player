@@ -87,6 +87,8 @@ class PlayerActivity : ComponentActivity() {
             val p = controller ?: return
             when (intent.action) {
                 ACTION_PIP_TOGGLE -> if (p.isPlaying) p.pause() else p.play()
+                ACTION_PIP_PREV -> p.seekToPrevious()
+                ACTION_PIP_NEXT -> p.seekToNext()
                 ACTION_PIP_REWIND10 ->
                     p.seekTo((p.currentPosition - 10_000L).coerceAtLeast(0L))
                 ACTION_PIP_FORWARD10 -> {
@@ -123,6 +125,10 @@ class PlayerActivity : ComponentActivity() {
                 override fun onIsPlayingChanged(isPlaying: Boolean) = updatePipParams()
                 override fun onPlaybackParametersChanged(params: PlaybackParameters) =
                     updatePipParams()
+                override fun onMediaItemTransition(
+                    mediaItem: androidx.media3.common.MediaItem?,
+                    reason: Int,
+                ) = updatePipParams()
             })
             maybeEnterPip()
         }
@@ -131,6 +137,8 @@ class PlayerActivity : ComponentActivity() {
             pipReceiver,
             IntentFilter().apply {
                 addAction(ACTION_PIP_TOGGLE)
+                addAction(ACTION_PIP_PREV)
+                addAction(ACTION_PIP_NEXT)
                 addAction(ACTION_PIP_REWIND10)
                 addAction(ACTION_PIP_FORWARD10)
                 addAction(ACTION_PIP_SPEED)
@@ -318,14 +326,20 @@ class PlayerActivity : ComponentActivity() {
                 android.app.PendingIntent.FLAG_IMMUTABLE,
         )
 
-    /** PiP params: aspect ratio, source rect, auto-enter, and the
-     *  actions (-10s, play/pause, +10s, the speed button whose
-     *  icon is the current rate drawn as text — the yt-client
-     *  design — and minimize to audio-only). The seek buttons
-     *  exist because the PiP window's touches belong to the
-     *  system (tap = menu, double-tap = resize), so the
-     *  double-tap seek zones of the full player cannot work
-     *  in PiP; menu actions are the only route (2026-12-05). */
+    /** PiP params: aspect ratio, source rect, auto-enter, and
+     *  the menu actions. The seek buttons exist because the PiP
+     *  window's touches belong to the system (tap = menu,
+     *  double-tap = resize), so the double-tap seek zones of
+     *  the full player cannot work in PiP; menu actions are
+     *  the only route (2026-12-05).
+     *
+     *  The number of actions is capped per device
+     *  (getMaxNumPictureInPictureActions; extras are silently
+     *  truncated), so the set adapts to the runtime cap:
+     *  3 keeps -10s / play-pause / +10s (Yosuke's choice,
+     *  2026-12-05), 5 adds prev/next, 6 adds the speed button
+     *  (its icon is the current rate drawn as text — the
+     *  yt-client design), 7 adds minimize to audio-only. */
     private fun buildPipParams(): PictureInPictureParams {
         val builder = PictureInPictureParams.Builder()
         if (videoWidth > 0 && videoHeight > 0) {
@@ -379,9 +393,28 @@ class PlayerActivity : ComponentActivity() {
                 "音声のみ",
                 pipPendingIntent(ACTION_PIP_MINIMIZE, 3),
             )
-            builder.setActions(
-                listOf(rewind, toggle, forward, speedAction, minimize)
+            val prev = RemoteAction(
+                Icon.createWithResource(this, android.R.drawable.ic_media_previous),
+                "前の動画",
+                "前の動画",
+                pipPendingIntent(ACTION_PIP_PREV, 6),
             )
+            val next = RemoteAction(
+                Icon.createWithResource(this, android.R.drawable.ic_media_next),
+                "次の動画",
+                "次の動画",
+                pipPendingIntent(ACTION_PIP_NEXT, 7),
+            )
+            val actions = when (maxNumPictureInPictureActions) {
+                in 0..3 -> listOf(rewind, toggle, forward)
+                4 -> listOf(rewind, toggle, forward, speedAction)
+                5 -> listOf(prev, rewind, toggle, forward, next)
+                6 -> listOf(prev, rewind, toggle, forward, next, speedAction)
+                else -> listOf(
+                    prev, rewind, toggle, forward, next, speedAction, minimize,
+                )
+            }
+            builder.setActions(actions)
         }
         return builder.build()
     }
@@ -450,6 +483,8 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_ENTER_PIP = "dev.moriya.ytplayer.extra.ENTER_PIP"
 
         private const val ACTION_PIP_TOGGLE = "dev.moriya.ytplayer.action.PIP_TOGGLE"
+        private const val ACTION_PIP_PREV = "dev.moriya.ytplayer.action.PIP_PREV"
+        private const val ACTION_PIP_NEXT = "dev.moriya.ytplayer.action.PIP_NEXT"
         private const val ACTION_PIP_REWIND10 = "dev.moriya.ytplayer.action.PIP_REWIND10"
         private const val ACTION_PIP_FORWARD10 = "dev.moriya.ytplayer.action.PIP_FORWARD10"
         private const val ACTION_PIP_SPEED = "dev.moriya.ytplayer.action.PIP_SPEED"
