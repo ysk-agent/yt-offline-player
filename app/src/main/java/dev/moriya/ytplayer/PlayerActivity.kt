@@ -335,11 +335,13 @@ class PlayerActivity : ComponentActivity() {
      *
      *  The number of actions is capped per device
      *  (getMaxNumPictureInPictureActions; extras are silently
-     *  truncated), so the set adapts to the runtime cap:
-     *  3 keeps -10s / play-pause / +10s (Yosuke's choice,
-     *  2026-12-05), 5 adds prev/next, 6 adds the speed button
-     *  (its icon is the current rate drawn as text — the
-     *  yt-client design), 7 adds minimize to audio-only. */
+     *  truncated), so the set grows monotonically with the
+     *  runtime cap, in the priority order Yosuke set: the
+     *  current trio first (play/pause, the speed button whose
+     *  icon is the current rate drawn as text — the yt-client
+     *  design — and minimize to audio-only; cap 3 keeps
+     *  exactly these, his correction 2026-12-06), then -10s,
+     *  +10s, prev, next as slots allow. */
     private fun buildPipParams(): PictureInPictureParams {
         val builder = PictureInPictureParams.Builder()
         if (videoWidth > 0 && videoHeight > 0) {
@@ -406,10 +408,10 @@ class PlayerActivity : ComponentActivity() {
                 pipPendingIntent(ACTION_PIP_NEXT, 7),
             )
             val actions = when (maxNumPictureInPictureActions) {
-                in 0..3 -> listOf(rewind, toggle, forward)
-                4 -> listOf(rewind, toggle, forward, speedAction)
-                5 -> listOf(prev, rewind, toggle, forward, next)
-                6 -> listOf(prev, rewind, toggle, forward, next, speedAction)
+                in 0..3 -> listOf(toggle, speedAction, minimize)
+                4 -> listOf(rewind, toggle, speedAction, minimize)
+                5 -> listOf(rewind, toggle, forward, speedAction, minimize)
+                6 -> listOf(prev, rewind, toggle, forward, speedAction, minimize)
                 else -> listOf(
                     prev, rewind, toggle, forward, next, speedAction, minimize,
                 )
