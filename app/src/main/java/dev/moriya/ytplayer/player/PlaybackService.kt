@@ -114,6 +114,12 @@ class PlaybackService : MediaSessionService() {
         }
         val player = ExoPlayer.Builder(this)
             .setRenderersFactory(renderersFactory)
+            // Pause when the audio output goes away (earphones
+            // unplugged, Bluetooth disconnected): the system's
+            // AUDIO_BECOMING_NOISY intent. ExoPlayer leaves this
+            // off by default, so without it playback continued
+            // through the speaker (Yosuke, 2026-12-07).
+            .setHandleAudioBecomingNoisy(true)
             .build()
         // The persisted on/off choice goes through the player's
         // sink-native skip-silence flag (the UI toggle follows
