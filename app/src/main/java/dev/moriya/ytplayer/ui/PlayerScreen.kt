@@ -251,26 +251,15 @@ fun PlayerScreen(
     var scrubPos by remember { mutableFloatStateOf(0f) }
     var showTagSheet by remember { mutableStateOf(false) }
     var showQueue by remember { mutableStateOf(false) }
-    // Autoplay (batch 3 H5; countdown removed 2026-12-16 at
-    // Yosuke's request: the next video starts at once when the
-    // current one ends, with no waiting). The toggle persists
-    // in the same prefs file the service uses for speed. The
-    // old "autoplay_countdown" key is read as a fallback so a
-    // stored off stays off across the rename.
+    // Autoplay is always on (Yosuke, 2026-12-16): the next
+    // video starts at once when the current one ends, with no
+    // waiting and no toggle. The toggle lived here until
+    // v0.2.16; the stored "autoplay"/"autoplay_countdown"
+    // prefs are now ignored.
     val uiContext = LocalContext.current
-    var autoplay by remember {
-        mutableStateOf(
-            uiContext.getSharedPreferences("ytplayer", android.content.Context.MODE_PRIVATE)
-                .let { prefs ->
-                    if (prefs.contains("autoplay")) prefs.getBoolean("autoplay", true)
-                    else prefs.getBoolean("autoplay_countdown", true)
-                }
-        )
-    }
     // Silence skipping (Yosuke, 2026-11-30): the toggle lives
-    // in the queue sheet next to the autoplay toggle, persists
-    // in the same prefs, and flips the service's audio
-    // processor live through SilenceSkip.
+    // in the queue sheet, persists in the same prefs, and flips
+    // the service's audio processor live through SilenceSkip.
     var silenceSkip by remember {
         mutableStateOf(
             uiContext.getSharedPreferences("ytplayer", android.content.Context.MODE_PRIVATE)
@@ -535,7 +524,7 @@ fun PlayerScreen(
             // fire window (observed on device with the old
             // countdown: the transition was skipped entirely).
             var pollMs = 500L
-            if (autoplay && !inPipLatest) {
+            if (!inPipLatest) {
                 val idx = queueOrder.indexOf(currentId)
                 val dur = player.duration
                 val remain = if (dur > 0) dur - player.currentPosition else -1L
@@ -1141,13 +1130,6 @@ fun PlayerScreen(
             },
             entities = queue.associateBy { it.mediaId },
             currentId = currentId,
-            autoplay = autoplay,
-            onAutoplayChange = { enabled ->
-                autoplay = enabled
-                uiContext.getSharedPreferences(
-                    "ytplayer", android.content.Context.MODE_PRIVATE,
-                ).edit().putBoolean("autoplay", enabled).apply()
-            },
             silenceSkip = silenceSkip,
             onSilenceSkipChange = applySilenceSkip,
             silenceMinMs = silenceMinMs,
@@ -1253,7 +1235,7 @@ private fun TagChipView(
 /**
  * The queue as a physical list (batch 3 H5): drag the handle to
  * reorder, swipe a row away to remove it, tap to jump. The header
- * carries the autoplay toggle. Every edit goes straight
+ * carries the silence-skip toggle. Every edit goes straight
  * to the player's timeline, and the service persists the result.
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -1262,8 +1244,6 @@ private fun QueueSheet(
     order: List<Long>,
     entities: Map<Long, VideoEntity>,
     currentId: Long,
-    autoplay: Boolean,
-    onAutoplayChange: (Boolean) -> Unit,
     silenceSkip: Boolean,
     onSilenceSkipChange: (Boolean) -> Unit,
     silenceMinMs: Long,
@@ -1289,16 +1269,6 @@ private fun QueueSheet(
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.weight(1f),
             )
-            Text("自動再生", style = MaterialTheme.typography.bodyMedium)
-            Switch(
-                checked = autoplay,
-                onCheckedChange = onAutoplayChange,
-            )
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
             Text(
                 "無音区間をスキップ",
                 style = MaterialTheme.typography.bodyMedium,
