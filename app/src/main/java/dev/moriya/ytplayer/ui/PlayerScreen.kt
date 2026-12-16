@@ -251,13 +251,20 @@ fun PlayerScreen(
     var scrubPos by remember { mutableFloatStateOf(0f) }
     var showTagSheet by remember { mutableStateOf(false) }
     var showQueue by remember { mutableStateOf(false) }
-    // Autoplay countdown (batch 3 H5: never an ambush). The toggle
-    // persists in the same prefs file the service uses for speed.
+    // Autoplay (batch 3 H5; countdown removed 2026-12-16 at
+    // Yosuke's request: the next video starts at once when the
+    // current one ends, with no waiting). The toggle persists
+    // in the same prefs file the service uses for speed. The
+    // old "autoplay_countdown" key is read as a fallback so a
+    // stored off stays off across the rename.
     val uiContext = LocalContext.current
-    var autoplayCountdown by remember {
+    var autoplay by remember {
         mutableStateOf(
             uiContext.getSharedPreferences("ytplayer", android.content.Context.MODE_PRIVATE)
-                .getBoolean("autoplay_countdown", true)
+                .let { prefs ->
+                    if (prefs.contains("autoplay")) prefs.getBoolean("autoplay", true)
+                    else prefs.getBoolean("autoplay_countdown", true)
+                }
         )
     }
     // Silence skipping (Yosuke, 2026-11-30): the toggle lives
@@ -302,10 +309,8 @@ fun PlayerScreen(
         ).edit().putBoolean("silence_skip", enabled).apply()
         dev.moriya.ytplayer.player.SilenceSkip.setEnabled(enabled)
     }
-    var countdownNextId by remember { mutableStateOf<Long?>(null) }
-    var countdownLeft by remember { mutableFloatStateOf(0f) }
-    var countdownArmedFor by remember { mutableLongStateOf(-1L) }
-    var countdownSuppressedFor by remember { mutableLongStateOf(-1L) }
+    // No countdown state: autoplay jumps straight to the next
+    // video (see the poll loop below).
 
     // Tag state for the video on screen, derived from the event log.
     val videoEvents = events.filter {
@@ -521,50 +526,28 @@ fun PlayerScreen(
             // The speed display follows the player's actual speed, so the
             // UI can only claim a speed that is really in effect.
             speed = player.playbackParameters.speed
-            // Autoplay countdown: arm once the video is well into its
-            // body, fire in the last moment, so the transition is
-            // announced with time to cancel instead of an ambush.
-            // Near the end the loop polls faster: at 500 ms steps a
-            // 1.8x playback advances 900 ms of content per poll and
-            // can jump clear over the 700 ms fire window (observed
-            // on device: the countdown was skipped entirely).
+            // Autoplay: no countdown (removed 2026-12-16) — when
+            // the video is about to end, jump straight to the
+            // next one. PiP keeps the old behaviour (no advance
+            // while in PiP). Near the end the loop polls faster:
+            // at 500 ms steps a 1.8x playback advances 900 ms of
+            // content per poll and can jump clear over the 700 ms
+            // fire window (observed on device with the old
+            // countdown: the transition was skipped entirely).
             var pollMs = 500L
-            if (autoplayCountdown && !inPipLatest && countdownNextId == null) {
+            if (autoplay && !inPipLatest) {
                 val idx = queueOrder.indexOf(currentId)
                 val dur = player.duration
                 val remain = if (dur > 0) dur - player.currentPosition else -1L
                 if (idx >= 0 && idx < queueOrder.size - 1 && player.isPlaying) {
                     if (remain in 1..15_000) pollMs = 100L
-                    if (remain > 5_000) countdownArmedFor = currentId
-                    if (remain in 1..700 && countdownArmedFor == currentId &&
-                        countdownSuppressedFor != currentId
-                    ) {
-                        player.pause()
-                        countdownNextId = queueOrder[idx + 1]
-                        countdownLeft = 5f
+                    if (remain in 1..700) {
+                        player.seekTo(idx + 1, 0)
+                        player.play()
                     }
                 }
             }
             delay(pollMs)
-        }
-    }
-
-    // The countdown itself: reaching zero starts the next video.
-    LaunchedEffect(countdownNextId) {
-        val target = countdownNextId ?: return@LaunchedEffect
-        if (target == currentId) {
-            countdownNextId = null
-            return@LaunchedEffect
-        }
-        while (countdownLeft > 0f) {
-            delay(100)
-            countdownLeft -= 0.1f
-        }
-        countdownNextId = null
-        val idx = queueOrder.indexOf(target)
-        if (idx >= 0) {
-            player.seekTo(idx, 0)
-            player.play()
         }
     }
 
@@ -575,26 +558,6 @@ fun PlayerScreen(
                 onSavePosition(currentId, player.currentPosition)
             }
         }
-    }
-
-    // Countdown actions, shared by the portrait and landscape cards.
-    val countdownPlayNow: () -> Unit = {
-        val target = countdownNextId
-        countdownNextId = null
-        if (target != null) {
-            val idx = queueOrder.indexOf(target)
-            if (idx >= 0) {
-                player.seekTo(idx, 0)
-                player.play()
-            }
-        }
-    }
-    val countdownCancel: () -> Unit = {
-        countdownSuppressedFor = currentId
-        countdownNextId = null
-    }
-    val countdownNext = countdownNextId?.let { id ->
-        queue.firstOrNull { it.mediaId == id }
     }
 
     if (inPip) {
@@ -912,19 +875,6 @@ fun PlayerScreen(
                         )
                     }
                 }
-                if (countdownNext != null) {
-                    Box(
-                        Modifier.align(Alignment.BottomCenter)
-                            .padding(bottom = 120.dp),
-                    ) {
-                        CountdownCard(
-                            nextTitle = countdownNext.title,
-                            secondsLeft = countdownLeft,
-                            onPlayNow = countdownPlayNow,
-                            onCancel = countdownCancel,
-                        )
-                    }
-                }
                 androidx.compose.animation.AnimatedVisibility(
                     visible = chromeVisible,
                     enter = androidx.compose.animation.fadeIn(),
@@ -1167,14 +1117,6 @@ fun PlayerScreen(
                     }
                 }
                 portraitControls()
-                if (countdownNext != null) {
-                    CountdownCard(
-                        nextTitle = countdownNext.title,
-                        secondsLeft = countdownLeft,
-                        onPlayNow = countdownPlayNow,
-                        onCancel = countdownCancel,
-                    )
-                }
             }
         }
     }
@@ -1199,12 +1141,12 @@ fun PlayerScreen(
             },
             entities = queue.associateBy { it.mediaId },
             currentId = currentId,
-            autoplayCountdown = autoplayCountdown,
+            autoplay = autoplay,
             onAutoplayChange = { enabled ->
-                autoplayCountdown = enabled
+                autoplay = enabled
                 uiContext.getSharedPreferences(
                     "ytplayer", android.content.Context.MODE_PRIVATE,
-                ).edit().putBoolean("autoplay_countdown", enabled).apply()
+                ).edit().putBoolean("autoplay", enabled).apply()
             },
             silenceSkip = silenceSkip,
             onSilenceSkipChange = applySilenceSkip,
@@ -1308,62 +1250,10 @@ private fun TagChipView(
     }
 }
 
-/** The announced next video, with time to cancel (batch 3 H5). */
-@Composable
-private fun CountdownCard(
-    nextTitle: String,
-    secondsLeft: Float,
-    onPlayNow: () -> Unit,
-    onCancel: () -> Unit,
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-    ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Text(
-                "次の動画まで ${kotlin.math.ceil(secondsLeft).toInt()} 秒",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Text(
-                nextTitle,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Box(
-                Modifier.fillMaxWidth().height(4.dp)
-                    .padding(top = 2.dp)
-                    .background(
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
-                        RoundedCornerShape(2.dp),
-                    ),
-            ) {
-                Box(
-                    Modifier.fillMaxWidth(
-                        (secondsLeft / 5f).coerceIn(0f, 1f),
-                    ).height(4.dp)
-                        .background(
-                            MaterialTheme.colorScheme.primary,
-                            RoundedCornerShape(2.dp),
-                        ),
-                )
-            }
-            Row {
-                TextButton(onClick = onPlayNow) { Text("今すぐ再生") }
-                TextButton(onClick = onCancel) { Text("キャンセル") }
-            }
-        }
-    }
-}
-
 /**
  * The queue as a physical list (batch 3 H5): drag the handle to
  * reorder, swipe a row away to remove it, tap to jump. The header
- * carries the autoplay-countdown toggle. Every edit goes straight
+ * carries the autoplay toggle. Every edit goes straight
  * to the player's timeline, and the service persists the result.
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -1372,7 +1262,7 @@ private fun QueueSheet(
     order: List<Long>,
     entities: Map<Long, VideoEntity>,
     currentId: Long,
-    autoplayCountdown: Boolean,
+    autoplay: Boolean,
     onAutoplayChange: (Boolean) -> Unit,
     silenceSkip: Boolean,
     onSilenceSkipChange: (Boolean) -> Unit,
@@ -1401,7 +1291,7 @@ private fun QueueSheet(
             )
             Text("自動再生", style = MaterialTheme.typography.bodyMedium)
             Switch(
-                checked = autoplayCountdown,
+                checked = autoplay,
                 onCheckedChange = onAutoplayChange,
             )
         }
