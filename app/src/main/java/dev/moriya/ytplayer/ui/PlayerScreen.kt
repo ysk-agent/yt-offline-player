@@ -135,6 +135,19 @@ private fun mediaItemFor(entity: VideoEntity): MediaItem = MediaItem.Builder()
     .build()
 
 /**
+ * Where a video restarts from. Watched-ness and position are
+ * separate (Yosuke, 2026-12-21): a saved position within 2 s of
+ * the end means the video was finished, so it restarts from the
+ * beginning instead of resuming into the autoplay advance window
+ * and skipping itself at once. Mirrors the shelf's "not
+ * finished" cut in LibraryViewModel.
+ */
+internal fun resumePositionMs(video: VideoEntity): Long =
+    if (video.positionMs > 5_000 &&
+        (video.durationMs <= 0 || video.positionMs < video.durationMs - 2_000)
+    ) video.positionMs else 0
+
+/**
  * Player screen. Playback runs on the MediaController to
  * PlaybackService, so leaving this screen keeps the audio running.
  *
@@ -206,7 +219,7 @@ fun PlayerScreen(
             currentId = video.mediaId
             loadQueue(
                 p, video, directionDown,
-                if (video.positionMs > 5_000) video.positionMs else 0,
+                resumePositionMs(video),
             )
             p.playWhenReady = true
         }
@@ -457,9 +470,10 @@ fun PlayerScreen(
                 currentId = newId
                 // Resume the newly started video where it left off.
                 val entry = queue.firstOrNull { it.mediaId == newId }
-                positionMs = entry?.positionMs ?: 0
-                if (entry != null && entry.positionMs > 5_000) {
-                    player.seekTo(entry.positionMs)
+                val resumeMs = entry?.let(::resumePositionMs) ?: 0
+                positionMs = resumeMs
+                if (resumeMs > 0) {
+                    player.seekTo(resumeMs)
                 }
             }
 
@@ -531,6 +545,16 @@ fun PlayerScreen(
                 if (idx >= 0 && idx < queueOrder.size - 1 && player.isPlaying) {
                     if (remain in 1..15_000) pollMs = 100L
                     if (remain in 1..700) {
+                        // The video played to its end: record it
+                        // finished before jumping. The transition
+                        // this seek causes carries REASON_SEEK, not
+                        // REASON_AUTO, so the listener's finish
+                        // handling would not run — this was the
+                        // v0.2.16 replay auto-skip: the old video
+                        // kept a near-end position and was never
+                        // marked watched.
+                        onSavePosition(currentId, 0)
+                        onMarkWatched(currentId)
                         player.seekTo(idx + 1, 0)
                         player.play()
                     }
