@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -76,6 +77,12 @@ fun LibraryScreen(
     onResetProgress: (VideoEntity) -> Unit = {},
     onRefresh: () -> Unit = {},
     isRefreshing: Boolean = false,
+    watchedOnly: Boolean = false,
+    onWatchedOnlyChange: (Boolean) -> Unit = {},
+    likedOnly: Boolean = false,
+    onLikedOnlyChange: (Boolean) -> Unit = {},
+    deletableCount: Int = 0,
+    onDeleteWatchedUnliked: () -> Unit = {},
 ) {
     val channel = selectedChannel
     val shown = videos
@@ -85,7 +92,9 @@ fun LibraryScreen(
     // the scroll position. Items already carry stable keys (mediaId).
     val listState = rememberLazyListState()
     val shelfVisible = shelf.isNotEmpty() && channel == null &&
-        selectedTag == null && query.isBlank()
+        selectedTag == null && query.isBlank() &&
+        !watchedOnly && !likedOnly
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     // Anchor preservation across a refresh: when items are inserted
     // or removed ahead of the viewport (a newly downloaded video
@@ -198,6 +207,24 @@ fun LibraryScreen(
                 )
             }
         }
+        // Watched / favorites toggles, independent of channel,
+        // tag and text (Yosuke, 2026-12-22). Favorites are the
+        // like signal; there is no separate favorite flag.
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = watchedOnly,
+                onClick = { onWatchedOnlyChange(!watchedOnly) },
+                label = { Text("視聴済み") },
+            )
+            FilterChip(
+                selected = likedOnly,
+                onClick = { onLikedOnlyChange(!likedOnly) },
+                label = { Text("お気に入り") },
+            )
+        }
         if (tags.isNotEmpty()) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -220,10 +247,53 @@ fun LibraryScreen(
                 }
             }
         }
+        // Bulk delete: the visible list's watched, not-liked
+        // items (Yosuke, 2026-12-22). The count is live; the
+        // actual file removal runs through the system delete
+        // request in MainActivity, after this confirmation.
+        if (deletableCount > 0) {
+            TextButton(
+                onClick = { showDeleteConfirm = true },
+                modifier = Modifier.padding(start = 8.dp),
+            ) {
+                Text(
+                    "視聴済みでお気に入りでない ${deletableCount}本を削除",
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+        if (showDeleteConfirm) {
+            AlertDialog(
+                onDismissRequest = { showDeleteConfirm = false },
+                title = { Text("動画を削除しますか") },
+                text = {
+                    Text(
+                        "今の表示条件に合う、視聴済みでお気に入りでない " +
+                            "${deletableCount}本の動画ファイルを削除します。" +
+                            "元に戻せません。",
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showDeleteConfirm = false
+                        onDeleteWatchedUnliked()
+                    }) {
+                        Text("削除する", color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDeleteConfirm = false }) {
+                        Text("キャンセル")
+                    }
+                },
+            )
+        }
         if (shown.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    if (channel == null && selectedTag == null && query.isBlank()) {
+                    if (channel == null && selectedTag == null && query.isBlank() &&
+                        !watchedOnly && !likedOnly
+                    ) {
                         "Movies/YT Offline に動画がありません"
                     } else {
                         "条件に合う動画がありません"

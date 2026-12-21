@@ -1,12 +1,15 @@
 package dev.moriya.ytplayer
 
 import android.Manifest
+import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.clickable
@@ -30,6 +33,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -38,7 +42,10 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.media3.common.Player
+import dev.moriya.ytplayer.data.LibraryRepository
 import dev.moriya.ytplayer.data.VideoEntity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import dev.moriya.ytplayer.player.PlayerConnection
 import dev.moriya.ytplayer.ui.AppColors
 import dev.moriya.ytplayer.ui.LibraryScreen
@@ -131,7 +138,47 @@ private fun LibraryRoot(
     val selectedTag by viewModel.selectedTag.collectAsState()
     val allTags by viewModel.allTags.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
+    val watchedOnly by viewModel.watchedOnly.collectAsState()
+    val likedOnly by viewModel.likedOnly.collectAsState()
+    val deletable by viewModel.deletable.collectAsState()
     var directionDown by remember { mutableStateOf(true) }
+
+    // Bulk delete (Yosuke, 2026-12-22): the files live in
+    // MediaStore under another app's ownership, so Android 11+
+    // requires the system delete request — the user confirms
+    // once more in the system dialog, and only then are the
+    // files removed. A refresh drops their Room rows (the
+    // repository already deletes index rows for files gone
+    // from MediaStore). The currently playing item is excluded:
+    // deleting the file under the player would break playback.
+    // Older Android deletes directly instead.
+    val deleteLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) viewModel.refresh()
+    }
+    val deleteScope = rememberCoroutineScope()
+    fun deleteWatchedUnliked() {
+        val playingId = player?.currentMediaItem?.mediaId?.toLongOrNull()
+        val targets = deletable.filter { it.mediaId != playingId }
+        if (targets.isEmpty()) return
+        val uris = targets.map { LibraryRepository.contentUri(it.mediaId) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val request = MediaStore.createDeleteRequest(
+                context.contentResolver, uris,
+            )
+            deleteLauncher.launch(
+                IntentSenderRequest.Builder(request.intentSender).build()
+            )
+        } else {
+            deleteScope.launch(Dispatchers.IO) {
+                uris.forEach { uri ->
+                    runCatching { context.contentResolver.delete(uri, null, null) }
+                }
+                viewModel.refresh()
+            }
+        }
+    }
 
     // The player reports its direction toggle back on finish, so
     // the next open starts from the last-used direction (the
@@ -181,6 +228,12 @@ private fun LibraryRoot(
             },
             onRefresh = { viewModel.refresh() },
             isRefreshing = isRefreshing,
+            watchedOnly = watchedOnly,
+            onWatchedOnlyChange = { viewModel.setWatchedOnly(it) },
+            likedOnly = likedOnly,
+            onLikedOnlyChange = { viewModel.setLikedOnly(it) },
+            deletableCount = deletable.size,
+            onDeleteWatchedUnliked = { deleteWatchedUnliked() },
         )
         NowPlayingBar(
             player = player,

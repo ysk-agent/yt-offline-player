@@ -58,6 +58,25 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         _selectedTag.value = tag
     }
 
+    // Watched-only and favorites-only filters (Yosuke,
+    // 2026-12-22). Favorites are the like signal: there is no
+    // separate favorite flag. Both are independent toggles on
+    // top of channel / tag / text; both on means watched AND
+    // liked.
+    private val _watchedOnly = MutableStateFlow(false)
+    val watchedOnly: StateFlow<Boolean> = _watchedOnly
+
+    fun setWatchedOnly(only: Boolean) {
+        _watchedOnly.value = only
+    }
+
+    private val _likedOnly = MutableStateFlow(false)
+    val likedOnly: StateFlow<Boolean> = _likedOnly
+
+    fun setLikedOnly(only: Boolean) {
+        _likedOnly.value = only
+    }
+
     // --- Explicit signals (docs/explicit-signals-events.md) ---
 
     private val db = IndexDb.get(app)
@@ -111,19 +130,34 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /**
-     * The visible list (sorted; channel + tag + text filtered):
-     * also the play queue.
+     * The visible list (sorted; channel + tag + text + watched /
+     * favorites filtered): also the play queue.
      */
     val queue: StateFlow<List<VideoEntity>> =
-        combine(videos, selectedChannel, selectedTag, query, videoTags) {
-                list, channel, tag, q, tags ->
+        combine(
+            videos, selectedChannel, selectedTag, query, videoTags,
+            likedMediaIds, watchedOnly, likedOnly,
+        ) { list, channel, tag, q, tags, liked, watchedOnly, likedOnly ->
             list.filter { v ->
                 (channel == null || v.channel == channel) &&
                     (tag == null || tag in tags[v.mediaId].orEmpty()) &&
                     (q.isBlank() ||
                         v.title.contains(q, ignoreCase = true) ||
-                        v.channel?.contains(q, ignoreCase = true) == true)
+                        v.channel?.contains(q, ignoreCase = true) == true) &&
+                    (!watchedOnly || v.watched) &&
+                    (!likedOnly || v.mediaId in liked)
             }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /**
+     * Bulk-delete candidates: the visible list's watched items
+     * that are not liked (favorites) and not protected (Yosuke,
+     * 2026-12-22). The currently playing item is excluded by
+     * the caller, which owns the player.
+     */
+    val deletable: StateFlow<List<VideoEntity>> =
+        combine(queue, likedMediaIds) { list, liked ->
+            deletableOf(list, liked)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /**
@@ -215,3 +249,10 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 private fun appVersion(app: Application): String = runCatching {
     app.packageManager.getPackageInfo(app.packageName, 0).versionName
 }.getOrNull() ?: "?"
+
+/** Watched, not liked, not protected: the bulk-delete set. */
+internal fun deletableOf(
+    list: List<VideoEntity>,
+    liked: Set<Long>,
+): List<VideoEntity> =
+    list.filter { v -> v.watched && v.mediaId !in liked && !v.protectedItem }
