@@ -137,7 +137,18 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         combine(
             videos, selectedChannel, selectedTag, query, videoTags,
             likedMediaIds, watchedOnly, likedOnly,
-        ) { list, channel, tag, q, tags, liked, watchedOnly, likedOnly ->
+        ) { args ->
+            // Eight inputs, so this resolves to the vararg
+            // combine whose transform receives one Array<Any?>.
+            @Suppress("UNCHECKED_CAST")
+            val list = args[0] as List<VideoEntity>
+            val channel = args[1] as String?
+            val tag = args[2] as String?
+            val q = args[3] as String
+            val tags = args[4] as Map<Long, Set<String>>
+            val liked = args[5] as Set<Long>
+            val watchedOnly = args[6] as Boolean
+            val likedOnly = args[7] as Boolean
             list.filter { v ->
                 (channel == null || v.channel == channel) &&
                     (tag == null || tag in tags[v.mediaId].orEmpty()) &&
